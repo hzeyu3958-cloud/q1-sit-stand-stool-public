@@ -1,0 +1,23 @@
+# ---- Runtime artifacts (kept on the training machine, never committed) ----
+logs/
+eval_outputs/
+rsl_rl/
+onnx_export/
+$D/
+*.pt
+*.mp4
+*.miora
+*.png
+*.log
+
+# ---- Python ----
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# ---- Editors / OS ----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
