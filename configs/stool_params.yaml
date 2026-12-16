@@ -1,0 +1,33 @@
+# Stool parameters for Q1-SitStand-Stool-v0
+# Units: meters / radians.
+# NOTE: These are PLACEHOLDER values (待实物实测校准), not measured from a real
+# stool. Geometry follows D:\Q1Sim\sit_demo\sit_demo.py (seat_top ~0.24 m,
+# stool behind the robot) rather than the stale example values in
+# D:\Q1Sim\config\scene.json (0.42 m seat / +0.85 m ahead), which put the seat
+# higher than Q1's 0.42 m standing pelvis and required walking to the stool.
+# pos_x=-0.22 is the closest placement behind the standing robot with no
+# initial contact against knees/shins/pelvis.
+
+calibration_status: PLACEHOLDER_NOT_MEASURED
+source: "D:\\Q1Sim\\sit_demo\\sit_demo.py geometry (placeholder, 待实物校准)"
+
+stool:
+  seat_height: 0.24        # seat top height above floor
+  seat_width: 0.42         # y dimension
+  seat_depth: 0.34         # x dimension
+  seat_thickness: 0.04
+  leg_size: 0.04
+  leg_inset: 0.02
+  pos_x: -0.22             # stool center relative to robot initial origin (behind)
+  pos_y: 0.0
+  yaw: 0.0
+  friction: 0.6            # placeholder sliding friction
+
+# Conservative per-episode randomization ranges (stage "randomized")
+randomization:
+  stool_dx: [-0.03, 0.03]
+  stool_dy: [-0.02, 0.02]
+  stool_z: [-0.02, 0.02]
+  robot_yaw: [-0.10, 0.10]
+  robot_xy: [-0.02, 0.02]
+  seat_friction: [0.50, 0.70]

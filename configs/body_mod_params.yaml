@@ -1,0 +1,39 @@
+# Robot modification parameters for Q1-SitStand-Stool-v0
+# Bear head / forearms / paws: additive mass, COM offset and inertia in the
+# body-local frame (Q1 v3 body names matched by NAME, not array order).
+#
+# STATUS: PLACEHOLDER — NOT MEASURED. Replace these values after weighing the
+# real modified parts; then re-run training with the same scripts.
+# Q1 v3 base values in the official XML are used unchanged as the starting point.
+# Actuator damping / friction in q1_v3_constants.py remain official defaults and
+# are NOT calibrated to real hardware either.
+
+calibration_status: PLACEHOLDER_NOT_MEASURED
+
+body_modifications:
+  head_link:              # 熊头
+    add_mass: 0.20
+    com_offset: [0.0, 0.0, 0.03]
+    add_inertia: [0.0005, 0.0005, 0.0005]
+  left_elbow_link:        # 左小臂
+    add_mass: 0.10
+    com_offset: [0.0, 0.0, 0.02]
+    add_inertia: [0.0002, 0.0002, 0.0002]
+  right_elbow_link:       # 右小臂
+    add_mass: 0.10
+    com_offset: [0.0, 0.0, 0.02]
+    add_inertia: [0.0002, 0.0002, 0.0002]
+  left_wrist_yaw_link:    # 左熊掌
+    add_mass: 0.05
+    com_offset: [0.0, 0.0, 0.01]
+    add_inertia: [0.00005, 0.00005, 0.00005]
+  right_wrist_yaw_link:   # 右熊掌
+    add_mass: 0.05
+    com_offset: [0.0, 0.0, 0.01]
+    add_inertia: [0.00005, 0.00005, 0.00005]
+
+# Official Q1 actuator delay / PD gains / action scale are reused from
+# qyro_rl_mjlab/src/assets/robots/q1_v3/q1_v3_constants.py without modification:
+#   - actuator delays: delay_min_lag=0, delay_max_lag=10 for all 4 actuator groups
+#   - action scale: 0.25 for all 22 actuated joints (Q1_ACTION_SCALE)
+#   - default standing pose: HOME_KEYFRAME (pelvis z=0.42)
