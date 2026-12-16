@@ -1,0 +1,14 @@
+<!-- Q1-SitStand-Stool-v0 stool (default PLACEHOLDER dims from D:////Q1Sim////config////scene.json, 待实物校准) -->
+<mujoco model="MuJoCo Model">
+  <compiler angle="radian"/>
+
+  <worldbody>
+    <body name="stool">
+      <geom name="seat_geom" size="0.17 0.21 0.02" pos="0 0 0.4" type="box" friction="0.6" rgba="0.55 0.36 0.2 1"/>
+      <geom name="leg1_geom" size="0.02 0.02 0.19" pos="-0.13 -0.17 0.19" type="box" friction="0.6" rgba="0.36 0.24 0.14 1"/>
+      <geom name="leg2_geom" size="0.02 0.02 0.19" pos="-0.13 0.17 0.19" type="box" friction="0.6" rgba="0.36 0.24 0.14 1"/>
+      <geom name="leg3_geom" size="0.02 0.02 0.19" pos="0.13 -0.17 0.19" type="box" friction="0.6" rgba="0.36 0.24 0.14 1"/>
+      <geom name="leg4_geom" size="0.02 0.02 0.19" pos="0.13 0.17 0.19" type="box" friction="0.6" rgba="0.36 0.24 0.14 1"/>
+    </body>
+  </worldbody>
+</mujoco>
