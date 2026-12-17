@@ -1,0 +1,3 @@
+@echo off
+setlocal
+wsl.exe -d Q1-Train --exec /bin/bash -lc "if [ -f /root/q1-training/q1-sit-stand-stool/logs/stage1b/DONE ]; then exit 0; fi; now=$(date +%%s); end=$(date -d '2026-12-17 13:07:00' +%%s); if [ $now -ge $end ]; then exit 0; fi; if ps -eo comm,args | grep -E '^python[[:space:]].*stage1b_opt.py' | grep -v grep >/dev/null; then exit 0; fi; mkdir -p /root/q1-training/q1-sit-stand-stool/logs/stage1b; cd /root/q1-training/q1-sit-stand-stool; export HOME=/root; exec /root/miniconda3/envs/q1-train/bin/python -u /mnt/d/WSL/stage1b_opt.py --stop-trials '2026-12-17 12:35:00' --hard-stop '2026-12-17 13:05:00' >> /root/q1-training/q1-sit-stand-stool/logs/stage1b/console.log 2>&1"
