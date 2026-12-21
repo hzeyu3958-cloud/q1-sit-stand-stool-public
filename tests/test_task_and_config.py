@@ -1654,6 +1654,64 @@ def test_obs_extras_frame_counts():
   assert a1 == a0 + 4 and c1 == c0 + 5
 
 
+def test_joint_soft_margin_and_arm_action_scale():
+  """From-scratch anti-suicide shaping: dense soft-limit margin + arm-only scale."""
+  from sit_stand.config import make_sit_stand_env_cfg, sync_action_scale
+
+  # penalty: 0 when every joint is >= margin inside the soft limits, ramps
+  # linearly to 1 at the soft limit, clipped at max_penalty
+  env = SimpleNamespace()
+  soft = torch.tensor(
+    [[[0.0, 1.0], [0.0, 1.0], [0.0, 1.0]]], dtype=torch.float32
+  )  # [B=1, J=3, 2]
+  q = torch.tensor([[0.5, 0.86, 0.90]], dtype=torch.float32)
+  fake_robot = SimpleNamespace(
+    data=SimpleNamespace(soft_joint_pos_limits=soft, joint_pos=q)
+  )
+  env.scene = {"robot": fake_robot}
+  with mock.patch.object(rewards_mod, "compute_metrics", lambda _e: {}):
+    pen = rewards_mod.joint_soft_margin_penalty(env, margin=0.08, max_penalty=5.0)
+  # d = 0.50 / 0.14 / 0.10 -> all >= margin -> 0
+  assert float(pen[0]) == 0.0
+  # d = 0.07 / 0.04 / 0.04 -> 0.125 + 0.5 + 0.5
+  q2 = torch.tensor([[0.93, 0.96, 0.04]], dtype=torch.float32)
+  fake_robot.data.joint_pos = q2
+  with mock.patch.object(rewards_mod, "compute_metrics", lambda _e: {}):
+    pen2 = rewards_mod.joint_soft_margin_penalty(env, margin=0.08, max_penalty=5.0)
+  exp = (0.08 - 0.07) / 0.08 + (0.08 - 0.04) / 0.08 + (0.08 - 0.04) / 0.08
+  assert abs(float(pen2[0]) - exp) < 1e-5
+  # crossing the soft limit scores exactly 1.0 per joint (clipped), not > 1
+  fake_robot.data.joint_pos = torch.tensor([[-0.2, 0.0, 1.3]], dtype=torch.float32)
+  with mock.patch.object(rewards_mod, "compute_metrics", lambda _e: {}):
+    pen3 = rewards_mod.joint_soft_margin_penalty(env, margin=0.08, max_penalty=1.0)
+  assert abs(float(pen3[0]) - 3.0) < 1e-6
+
+  # config wiring: term present, default off, params synced
+  cfg = make_sit_stand_env_cfg(stage="sit")
+  apply_stage_defaults(cfg, "sit")
+  assert "joint_soft_margin" in cfg.rewards
+  assert cfg.rewards["joint_soft_margin"].weight == 0.0
+  cfg.reward_weights.joint_soft_margin = -1.0
+  cfg.joint_soft_margin.margin = 0.15
+  cfg.joint_soft_margin.max_penalty = 3.0
+  sync_reward_weights(cfg)
+  term = cfg.rewards["joint_soft_margin"]
+  assert term.weight == -1.0
+  assert abs(term.params["margin"] - 0.15) < 1e-9
+  assert abs(term.params["max_penalty"] - 3.0) < 1e-9
+
+  # arm_action_scale: shoulder+elbow only, waist keeps 0.25
+  cfg2 = make_sit_stand_env_cfg(stage="sit")
+  apply_stage_defaults(cfg2, "sit")
+  cfg2.arm_action_scale = 0.1
+  sync_action_scale(cfg2)
+  after = cfg2.actions["joint_pos"].scale
+  for key in (".*_elbow_joint", ".*_shoulder_pitch_joint", ".*_shoulder_roll_joint"):
+    assert after[key] == 0.1
+  for key in ("waist_yaw_joint", "waist_roll_joint", ".*_knee_joint", ".*_hip_roll_joint"):
+    assert after[key] == 0.25
+
+
 if __name__ == "__main__":
   for fn in [
     test_registration,
@@ -1696,6 +1754,7 @@ if __name__ == "__main__":
     test_obs_extras_and_wrist_clearance_config,
     test_pitch_ema_and_extra_obs_terms,
     test_obs_extras_frame_counts,
+    test_joint_soft_margin_and_arm_action_scale,
   ]:
     fn()
     print("PASS", fn.__name__)

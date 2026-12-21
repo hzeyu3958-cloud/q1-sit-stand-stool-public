@@ -753,6 +753,32 @@ def wrist_seat_clearance_penalty(
   return active.float() * pen
 
 
+def joint_soft_margin_penalty(
+  env,
+  margin: float = 0.08,
+  max_penalty: float = 5.0,
+  asset_name: str = "robot",
+) -> torch.Tensor:
+  """Dense hinge penalty as any joint approaches its SOFT position limit.
+
+    d_j   = min(q_j - soft_lo_j, soft_hi_j - q_j)
+    pen_j = clip((margin - d_j) / margin, 0, max_penalty)
+    total = sum_j pen_j   (0 when every joint is >= margin inside its band)
+
+  ``joint_soft_limit`` termination fires only at d_j <= 0, so the running
+  ``joint_limit`` reward gives no gradient before the cliff; this term is the
+  smooth band before it.  Training-side shaping only; weight
+  ``RewardWeightsCfg.joint_soft_margin`` (default 0.0 = off).
+  """
+  robot = env.scene[asset_name]
+  lim = robot.data.soft_joint_pos_limits
+  q = robot.data.joint_pos
+  d = torch.minimum(q - lim[..., 0], lim[..., 1] - q)
+  m = max(float(margin), 1e-6)
+  pen = torch.clamp((m - d) / m, min=0.0, max=float(max_penalty))
+  return pen.sum(dim=-1)
+
+
 def forbidden_contact_penalty(env) -> torch.Tensor:
   """Count of forbidden-contact groups reporting contact."""
   m = compute_metrics(env)

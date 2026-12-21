@@ -271,6 +271,26 @@ class WristClearanceCfg:
 
 
 @dataclass
+class JointSoftMarginCfg:
+  """Dense hinge penalty for approaching soft joint position limits
+  (training-side shaping, off by default: ``RewardWeightsCfg.joint_soft_margin = 0.0``).
+
+  2026-12-21 from-scratch audit: left/right shoulder_roll home (0.180 rad) is
+  only 0.123 rad above its soft lower limit, elbow 0.132 rad below its soft
+  upper limit and knee 0.098 rad above its soft lower limit (factor 0.9).
+  From-scratch exploration can therefore cross a soft limit at low cost, and
+  once surviving has negative value the policy exploits it to terminate early.
+  The running ``joint_limit`` reward only fires AFTER the soft limit is crossed
+  (= termination), so it gives no gradient before the cliff. This term is the
+  smooth band before the cliff.
+  """
+
+  margin: float = 0.08
+  """Distance (rad) to the soft limit below which the penalty ramps 0 -> 1."""
+  max_penalty: float = 5.0
+
+
+@dataclass
 class SeatXyMarginCfg:
   """Position-margin damping for the new ``seat_xy_margin`` penalty (default off)."""
 
@@ -389,6 +409,9 @@ class RewardWeightsCfg:
   """One-sided guard against leaning back while seated (NEGATIVE, default off)."""
   wrist_seat_clearance: float = 0.0
   """Dense paw/wrist-to-seat clearance penalty (NEGATIVE, default off)."""
+  joint_soft_margin: float = 0.0
+  """Dense hinge penalty for approaching soft joint position limits
+  (NEGATIVE, default off; see JointSoftMarginCfg)."""
   seat_penetration: float = -0.1
   excessive_joint_vel: float = -0.001
 
@@ -460,6 +483,7 @@ class SitStandEnvCfg(ManagerBasedRlEnvCfg):
   load_balance: LoadBalanceCfg = field(default_factory=LoadBalanceCfg)
   foot_drift: FootDriftCfg = field(default_factory=FootDriftCfg)
   wrist_clearance: WristClearanceCfg = field(default_factory=WristClearanceCfg)
+  joint_soft_margin: JointSoftMarginCfg = field(default_factory=JointSoftMarginCfg)
   obs_extras: bool = False
   """TRAINING-side switch: append the 2026-12-21 audit features to the
   actor/critic observations (signed torso pitch margin, 4 s pitch EMA trend,
@@ -499,6 +523,11 @@ class SitStandEnvCfg(ManagerBasedRlEnvCfg):
   joints. 0 = keep the default 0.25. A smaller value (e.g. 0.1) keeps the
   policy from randomly swinging the arms into the forbidden contact surfaces;
   the reference pose already places them."""
+  arm_action_scale: float = 0.0
+  """Like ``arm_waist_action_scale`` but ONLY shoulder / elbow joints; the
+  waist keeps the default 0.25 (from-scratch plan: arms 0.1-0.15 for tighter
+  reference tracking / smaller soft-limit-crossing exploration, waist keeps
+  its balance authority). 0 = off."""
 
 
 VALID_STAGES = ("sit", "full", "randomized")
@@ -604,6 +633,7 @@ def make_sit_stand_env_cfg(
   load_balance = LoadBalanceCfg()
   foot_drift = FootDriftCfg()
   wrist_clearance = WristClearanceCfg()
+  joint_soft_margin = JointSoftMarginCfg()
   w = weights_for_stage(stage)
   rand = randomization_for_stage(stage)
   if play:
@@ -1044,6 +1074,14 @@ def make_sit_stand_env_cfg(
       weight=w.joint_limit,
       params={"asset_cfg": SceneEntityCfg("robot", joint_names=(".*",))},
     ),
+    "joint_soft_margin": RewardTermCfg(
+      func=smdp.joint_soft_margin_penalty,
+      weight=w.joint_soft_margin,
+      params={
+        "margin": joint_soft_margin.margin,
+        "max_penalty": joint_soft_margin.max_penalty,
+      },
+    ),
     "forbidden_contact": RewardTermCfg(
       func=smdp.forbidden_contact_penalty, weight=w.forbidden_contact, params={}
     ),
@@ -1223,6 +1261,7 @@ _WEIGHT_FIELD_BY_TERM = {
   "pelvis_yaw": "pelvis_yaw",
   "torso_pitch_floor": "torso_pitch_floor",
   "wrist_seat_clearance": "wrist_seat_clearance",
+  "joint_soft_margin": "joint_soft_margin",
   "joint_vel_l2": "joint_vel_l2",
   "action_rate_l2": "action_rate_l2",
   "joint_limit": "joint_limit",
@@ -1391,6 +1430,12 @@ def sync_reward_weights(cfg: SitStandEnvCfg) -> SitStandEnvCfg:
       active_only_in_sit=bool(wc.active_only_in_sit),
       max_penalty=float(wc.max_penalty),
     )
+  if "joint_soft_margin" in cfg.rewards:
+    jsm = cfg.joint_soft_margin
+    cfg.rewards["joint_soft_margin"].params.update(
+      margin=float(jsm.margin),
+      max_penalty=float(jsm.max_penalty),
+    )
   if "pelvis_yaw" in cfg.rewards:
     fd = cfg.foot_drift
     cfg.rewards["pelvis_yaw"].params.update(
@@ -1415,17 +1460,28 @@ def sync_reward_weights(cfg: SitStandEnvCfg) -> SitStandEnvCfg:
 
 
 def sync_action_scale(cfg: SitStandEnvCfg) -> SitStandEnvCfg:
-  """Apply ``arm_waist_action_scale`` to the residual scale of arm/waist joints."""
-  s = float(cfg.arm_waist_action_scale)
-  if s <= 0.0:
+  """Apply ``arm_waist_action_scale`` / ``arm_action_scale`` to residual scales.
+
+  ``arm_waist_action_scale`` (legacy) sets shoulder + elbow + waist;
+  ``arm_action_scale`` only shoulder + elbow and leaves the waist at the
+  default 0.25. Both default 0.0 = no change.
+  """
+  s_arm_waist = float(cfg.arm_waist_action_scale)
+  s_arm = float(cfg.arm_action_scale)
+  if s_arm_waist <= 0.0 and s_arm <= 0.0:
     return cfg
   act = cfg.actions.get("joint_pos")
   if act is None:
     return cfg
   scale = dict(act.scale)
   for key in list(scale.keys()):
-    if "shoulder" in key or "elbow" in key or key.startswith("waist"):
-      scale[key] = s
+    if "shoulder" in key or "elbow" in key:
+      if s_arm > 0.0:
+        scale[key] = s_arm
+      elif s_arm_waist > 0.0:
+        scale[key] = s_arm_waist
+    elif key.startswith("waist") and s_arm_waist > 0.0:
+      scale[key] = s_arm_waist
   act.scale = scale
   return cfg
 
