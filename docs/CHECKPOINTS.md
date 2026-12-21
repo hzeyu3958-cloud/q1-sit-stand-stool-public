@@ -17,6 +17,8 @@
 | **P2 mid** | `2026-12-20_16-41-22_s1p_t04_P2_o3_slipyaw_strong_150/model_2160.pt` | P1 配方 + 更强滑移偏航（中间点） | 6 回合：5/6 通过、6/6 达 15 s，中位 18.09、最长 18.54（同点复测 3/6、4/6，说明是幸运尾部）；**20 回合 seed123：9/20（45%），中位 17.22、最长 18.10** |
 | **R1 mid** | `2026-12-21_13-11-49_s1r_t01_lam100ref_150/model_2280.pt` | 实测对称参考（λ=1）续训 150 轮（中间点） | 6 回合 5/6，中位 17.63、最长 17.78；**20 回合 seed123：10/20（50%），中位 17.32、最长 17.82**；**0 次 tilt**；失败：`final_continuous` 7 + forbidden 2 + not_seated 1。8 回合逐帧：末段脚离地 → 右手腕碰凳面（`forbidden_torso`） |
 | T | 见 `logs/stage1t/best.json`、`logs/stage1t/progress.log` | 从零线（γ 0.995 / 30 s / obs_extras / wrist clearance） | **S1_150 闸门未过（15:07 停止）**：150 轮终评 0/6、确认 0/20（seed123），全部 ~0.76 s 左肩 roll 软限位终止（home 0.180 / 软下限 0.057）；分段计划 150→400→1000→2000 未继续 |
+| **U warm** | `2026-12-21_15-21-13_s1u_U0_warm/model_399.pt` | 从零 warm 配方 400 轮（核心正项+安全罚，`joint_soft_margin` −1.0，`arm_action_scale` 0.10） | 6 回合（修复后评测）0/6，`long_sit_max` 中位 0.46 s、最长 0.5 s（4×tilt、1×forbidden_leg、1×no_continuous_sit_1s）；训练侧回报 +92→+466、回合长 6 s，已在学但未稳 |
+| **V** | 见 `logs/stage1v/best.json`、`logs/stage1v/progress.log` | warm 续训（200 轮/段，至多 1400）→ 达标后切 FULL 配方（250/300/400 轮） | **进行中**（16:10 起） |
 
 ## 复评命令模板
 
