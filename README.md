@@ -9,7 +9,7 @@
 > - 6 回合快速筛选（seed 42）噪声很大（同一检查点不同进程测出 5/6、3/6、4/6），只能筛选用，不能作为结论。
 > - 2026-12-21 起改走**从零训练线**（`experiments/optimizers/stage1t_scratch.py`）：
 >   γ=0.995、30 s 训练回合、实测对称参考、扩展观测（`obs_extras`）、腕-凳间距稠密惩罚。
->   进展见 `docs/EXPERIMENTS.md` 与 `logs/stage1t/progress.log`。
+>   首段 150 轮闸门未过（0/6，0.76 s 左肩 roll 软限位，已停下排查）。进展见 `docs/EXPERIMENTS.md` 与 `logs/stage1t/progress.log`。
 
 ## 验收判据（固定，不随实验修改）
 
