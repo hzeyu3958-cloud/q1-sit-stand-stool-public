@@ -284,6 +284,13 @@ def main() -> None:
         applied_from_training["arm_waist_action_scale"] = "training_env.yaml"
       except Exception:
         pass
+    if "arm_action_scale" in train_env_yaml:
+      try:
+        cfg.arm_action_scale = float(train_env_yaml["arm_action_scale"])
+        sync_action_scale(cfg)
+        applied_from_training["arm_action_scale"] = "training_env.yaml"
+      except Exception:
+        pass
     if "obs_extras" in train_env_yaml:
       _oe = train_env_yaml["obs_extras"]
       cfg.obs_extras = (
