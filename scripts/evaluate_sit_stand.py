@@ -172,7 +172,7 @@ def _load_training_env_yaml(checkpoint: str, explicit: str = "") -> dict | None:
 @dataclass
 class EvalArgs:
   checkpoint: str
-  stage: str  # required: "sit" | "full" | "randomized"
+  stage: str  # required: "sit" | "rise15" | "full" | "randomized"
   episodes: int = 20
   seed: int = 42
   render: str = "false"  # "true"/"false" (string so `--render false` works)
@@ -232,8 +232,8 @@ def _seat_friction(env) -> float | None:
 
 def main() -> None:
   args = tyro.cli(EvalArgs)
-  if args.stage not in ("sit", "full", "randomized"):
-    raise SystemExit("--stage must be one of sit / full / randomized")
+  if args.stage not in ("sit", "rise15", "full", "randomized"):
+    raise SystemExit("--stage must be one of sit / rise15 / full / randomized")
   render = args.render.lower() in ("true", "1", "yes")
   out_dir = Path(args.out_dir)
   if not out_dir.is_absolute():

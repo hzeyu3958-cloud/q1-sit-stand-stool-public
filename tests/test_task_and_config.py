@@ -1758,6 +1758,23 @@ def test_ik_down_path_and_leg_clearance():
   assert abs(float(term.params["shin_radius"]) - 0.038) < 1e-9
 
 
+def test_rise15_stage():
+  """rise15: sit_hold_time=15 s, rise/final-stand/success rewards on, sit_progress 750 frames."""
+  from sit_stand.config import VALID_STAGES, apply_stage_defaults, make_sit_stand_env_cfg
+  assert "rise15" in VALID_STAGES
+  cfg = make_sit_stand_env_cfg(stage="sit")
+  apply_stage_defaults(cfg, "rise15")
+  assert cfg.stage == "rise15"
+  assert abs(cfg.thresholds.sit_hold_time - 15.0) < 1e-9
+  assert cfg.rewards["sit_progress"].params["hold_frames"] == 750
+  w = cfg.reward_weights
+  assert w.rise_prep > 0.0 and w.rise_progress > 0.0
+  assert w.final_stand > 0.0 and w.success > 0.0
+  assert w.sit_progress > 0.0
+  assert cfg.rewards["sit_progress"].params["stop_after_achieved"] is True
+  assert cfg.rewards["seat_support"].params["require_sit_ok"] is False
+
+
 if __name__ == "__main__":
   for fn in [
     test_registration,
@@ -1802,6 +1819,7 @@ if __name__ == "__main__":
     test_obs_extras_frame_counts,
     test_joint_soft_margin_and_arm_action_scale,
     test_ik_down_path_and_leg_clearance,
+    test_rise15_stage,
   ]:
     fn()
     print("PASS", fn.__name__)

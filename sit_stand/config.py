@@ -563,7 +563,7 @@ class SitStandEnvCfg(ManagerBasedRlEnvCfg):
   its balance authority). 0 = off."""
 
 
-VALID_STAGES = ("sit", "full", "randomized")
+VALID_STAGES = ("sit", "rise15", "full", "randomized")
 
 CONTROL_DT = 0.02  # decimation 10 * physics dt 0.002
 
@@ -1615,6 +1615,20 @@ def apply_stage_defaults(cfg: SitStandEnvCfg, stage: str) -> SitStandEnvCfg:
   cfg.rand = randomization_for_stage(stage)
   cfg.reward_weights = weights_for_stage(stage)
   cfg.support_reward_require_sit_ok = stage == "sit"
+  if stage == "rise15":
+    # Sit -> hold 15 s -> stand up -> hold stand.  The state machine / reference
+    # read thresholds from env.cfg at runtime; the sit_progress reward and the
+    # phase_progress observation baked the default 1 s at construction time,
+    # so refresh them here.
+    cfg.thresholds.sit_hold_time = 15.0
+    if "sit_progress" in cfg.rewards:
+      cfg.rewards["sit_progress"].params["hold_frames"] = int(round(15.0 / CONTROL_DT))
+    try:
+      for grp in cfg.observations.values():
+        if "phase_progress" in grp:
+          grp["phase_progress"].params["sit_hold_time"] = 15.0
+    except Exception:
+      pass
   cfg.backward_penalty_until_sit_achieved = False
   cfg.backward_penalty_after_sit_achieved = False
   cfg.backward_penalty_only_after_sit_achieved = False
