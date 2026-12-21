@@ -81,3 +81,13 @@
 - **膝-凳间隙**：座深 0.34 m 时 IK 路径全程膝-凳最小间隙仅 1.6 cm（起点/终点），跟踪误差 2 cm 即 `forbidden_leg_contact`。座深改 0.30 m（中心不变）后最小间隙 3.6–4.1 cm、中段 4.4–6.4 cm，骨盆仍距前沿 12 cm。`evaluate_sit_stand.py` 增加从 `env.yaml` 恢复 `stool` 几何（from_training 83 字段），旧检查点按各自训练几何评测。model_399 在 0.30 m 几何下评测仍 20 s 坐稳 18.22 s（support 0.57）。
 - **Z6（23:18 启动）**：同 Z5 配方 + 座深 0.30 m（`--env.reward_weights.leg_seat_clearance=-1.5`），3072 env × 24 步，30 s 回合，400 轮，seed 42，从 model_399 续训；日志 `logs/stage1z6/train_rise.log`。
 
+## 2026-12-22 凌晨：Z6 评测结论（座深 0.30 仍无法起身）
+
+- Z6（23:18–23:54，400 轮，座深 0.30，其余同 Z5）训练：回合长度 1300–1470，`forbidden_leg_contact` 降到 0–0.3/轮（Z5 约 1.1），`rise_progress` 峰 3.45、`final_stand` 偶发 0.02–0.05，但 `success` 始终 0；末期 `tilt_exceeded` 0.5–1.6/轮。
+- 评测（rise15，30 s，seed 42，单进程）：
+  - `model_798` 6 回合全败：均坐满 15.24–15.26 s，`left_seat=True`，`stand_max=0`，30 s 回到座面（pelvis_z 0.2556、tilt 0.43），失败原因 `no_continuous_sit_1s`；
+  - `model_648` 2 回合：未坐满 15 s（14.9 / 11.84 s），未离座；
+  - `model_698` 2 回合：10.9 / 10.78 s，未离座；
+  - `model_748` 2 回合：坐满 15.22 s、离座，但 `stand_max=0`，末帧 pelvis_z 0.248。
+- 结论：消除膝-凳碰撞后，“离座一下又坐回去”的局部最优仍在；同一布局满序列续训 400 轮无法找到站起轨迹。下一步优先“坐姿初态→起身”课程（10–12 s 回合，从 sit_achieved 状态 reset+扰动，先学站起并站稳，再合回 30 s 全序列）。
+
