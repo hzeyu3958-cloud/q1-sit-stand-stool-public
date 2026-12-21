@@ -479,6 +479,10 @@ class SitStandEnvCfg(ManagerBasedRlEnvCfg):
   backward_penalty_only_after_sit_achieved: bool = False
   """If True, the backward pitch-rate penalty is active ONLY after
   ``sit_achieved``; descent/landing logic is left untouched (task-book B)."""
+  soft_limit_terminate: bool = True
+  """If False, leaving the soft joint limits is no longer a termination
+  (dense joint_soft_margin penalty stays active). Default True keeps
+  existing behavior/tests."""
   fist_assist_enabled: bool = False
   """Switchable double-fist support trial (default False; main task still
   treats any wrist-stool contact as forbidden).

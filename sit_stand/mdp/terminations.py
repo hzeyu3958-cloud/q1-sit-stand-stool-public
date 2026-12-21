@@ -43,8 +43,16 @@ def forbidden_contact(env, sensor_name: str) -> torch.Tensor:
 
 
 def joint_soft_limit_exceeded(env, asset_name: str = "robot") -> torch.Tensor:
-  """Terminate when any joint leaves the soft joint position limits."""
+  """Terminate when any joint leaves the soft joint position limits.
+
+  Set env.soft_limit_terminate=False (CLI --env.soft_limit_terminate=False)
+  to turn this off during training and rely on the dense joint_soft_margin
+  penalty instead (eval does not terminate on soft limits).
+  """
   robot = env.scene[asset_name]
+  cfg = getattr(env, "cfg", None)
+  if cfg is not None and not bool(getattr(cfg, "soft_limit_terminate", True)):
+    return torch.zeros(robot.data.joint_pos.shape[0], dtype=torch.bool, device=robot.data.joint_pos.device)
   lo = robot.data.soft_joint_pos_limits[..., 0]
   hi = robot.data.soft_joint_pos_limits[..., 1]
   q = robot.data.joint_pos
