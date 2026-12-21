@@ -30,7 +30,7 @@ class StoolCfg:
   All values are placeholders pending real-world measurement (待实物校准).
   """
 
-  seat_height: float = 0.24
+  seat_height: float = 0.21
   """Seat top height above the floor (m); sits ~0.18 m below the 0.42 m
   standing pelvis so the robot can actually lower itself onto it."""
   seat_width: float = 0.42

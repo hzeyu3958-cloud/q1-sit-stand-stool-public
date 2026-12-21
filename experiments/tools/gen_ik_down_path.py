@@ -35,12 +35,20 @@ def smoothstep(u):
     return u * u * (3 - 2 * u)
 
 
+# Set from CLI in __main__: seated pelvis height = seat_height + pelvis offset
+# (pelvis bottom resting on the seat top; offset measured 0.0725 m from IK).
+SEAT_PELVIS_Z = 0.3125
+SEATED_PX = 0.03
+SQUAT_MID = (0.175, 0.352)
+SPLIT_U = 0.55
+
+
 def path_pelvis(u):
-    if u <= 0.55:
-        s = smoothstep(u / 0.55)
-        return 0.22 + s * (0.175 - 0.22), 0.42 + s * (0.352 - 0.42)
-    s = smoothstep((u - 0.55) / 0.45)
-    return 0.175 + s * (0.03 - 0.175), 0.352 + s * (0.3125 - 0.352)
+    if u <= SPLIT_U:
+        s = smoothstep(u / SPLIT_U)
+        return 0.22 + s * (SQUAT_MID[0] - 0.22), 0.42 + s * (SQUAT_MID[1] - 0.42)
+    s = smoothstep((u - SPLIT_U) / (1.0 - SPLIT_U))
+    return SQUAT_MID[0] + s * (SEATED_PX - SQUAT_MID[0]), SQUAT_MID[1] + s * (SEAT_PELVIS_Z - SQUAT_MID[1])
 
 
 def solve(px, pz, warm=None):
@@ -73,6 +81,29 @@ def solve(px, pz, warm=None):
 
 
 if __name__ == "__main__":
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--seat-height", type=float, default=0.24)
+    ap.add_argument("--pelvis-offset", type=float, default=0.0725)
+    ap.add_argument("--out", default="/mnt/d/WSL/ik_down_path.json")
+    ap.add_argument("--seated-px", type=float, default=0.03)
+    ap.add_argument("--seated-pz", type=float, default=None)
+    ap.add_argument("--mid-x", type=float, default=0.175)
+    ap.add_argument("--mid-z", type=float, default=None)
+    ap.add_argument("--split-u", type=float, default=0.55)
+    a = ap.parse_args()
+    SEAT_PELVIS_Z = a.seated_pz if a.seated_pz is not None else a.seat_height + a.pelvis_offset
+    SEATED_PX = a.seated_px
+    SQUAT_MID = (a.mid_x, a.mid_z if a.mid_z is not None else SEAT_PELVIS_Z + 0.0395)
+    SPLIT_U = a.split_u
+    print(f"# seat_height={a.seat_height:.3f} seated_px={SEATED_PX:.3f} seated_pelvis_z={SEAT_PELVIS_Z:.4f} squat_mid={SQUAT_MID} split_u={SPLIT_U}")
+    # Apply the seat geometry to K so seat_gap / knee_gap are measured against the real stool.
+    K.SEAT_C[:] = [K.STOOL_X, 0.0, a.seat_height - 0.02]
+    K.SEAT_H[:] = [0.17, 0.21, 0.02]
+    leg_h_ = a.seat_height - 0.04
+    lx_ = 0.17 - 0.02 - 0.02
+    ly_ = 0.21 - 0.02 - 0.02
+    K.LEG_BOXES[:] = [(np.array([K.STOOL_X + sx * lx_, sy * ly_, leg_h_ / 2.0]), np.array([0.02, 0.02, leg_h_ / 2.0])) for sx in (-1, 1) for sy in (-1, 1)]
     N = 41
     us = np.linspace(0, 1, N)
     rows = []
@@ -91,6 +122,7 @@ if __name__ == "__main__":
         if i % 2 == 0 or i == N - 1:
             print(f"{u:5.2f} {2*u:5.2f}  {px:.3f}  {pz:.4f} | {r['hip']:+.3f}  {r['knee']:+.3f}  {r['ankle']:+.3f} | "
                   f"{r['fz']:+.4f} {r['fp']:+.4f} {r['sg']:+.4f}  {r['kg']:+.4f}  {r['cx']:+.3f}  {r['fx0']:+.3f}  {r['fx0']-r['cx']:+.3f}   {margin:+.3f}    {r['cost']:.1e}")
-    with open("/mnt/d/WSL/ik_down_path.json", "w") as fh:
+    with open(a.out, "w") as fh:
         json.dump(rows, fh)
-    print("saved /mnt/d/WSL/ik_down_path.json rows=", len(rows))
+    print("saved", a.out, "rows=", len(rows))
+    print("max |cost| =", max(abs(r["cost"]) if "cost" in r else 0 for r in rows))

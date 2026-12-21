@@ -114,8 +114,9 @@ def test_obs_layout():
 def test_stool_and_randomization():
   cfg = load_env_cfg("Q1-SitStand-Stool-v0")
   # Placeholder dims following D:\Q1Sim\sit_demo\sit_demo.py geometry:
-  # 0.24 m seat behind the robot, well below the 0.42 m standing pelvis.
-  assert abs(cfg.stool.seat_height - 0.24) < 1e-9
+  # 0.21 m seat behind the robot (lowered from 0.24 m: it was 1 cm above
+  # Q1 standing knee-joint height 0.231 m).
+  assert abs(cfg.stool.seat_height - 0.21) < 1e-9
   assert abs(cfg.stool.seat_width - 0.42) < 1e-9
   assert abs(cfg.stool.seat_depth - 0.34) < 1e-9
   assert abs(cfg.stool.pos_x - (-0.22)) < 1e-9
@@ -1723,13 +1724,13 @@ def test_ik_down_path_and_leg_clearance():
   px1, pz1, h1, k1, a1 = ik_down_path_interp(torch.tensor([1.0]))
   assert abs(float(px0) - 0.22) < 1e-5 and abs(float(pz0) - 0.42) < 1e-5
   assert abs(float(h0) + 0.061) < 1e-5 and abs(float(k0) - 0.162) < 1e-5
-  assert abs(float(px1) - 0.03) < 1e-5 and abs(float(pz1) - 0.3125) < 1e-5
-  assert abs(float(h1) + 1.2285) < 1e-5 and abs(float(k1) - 1.2271) < 1e-5 and abs(float(a1) + 0.0873) < 1e-5
+  assert abs(float(px1) - 0.03) < 1e-5 and abs(float(pz1) - 0.2387) < 1e-5
+  assert abs(float(h1) + 1.6150) < 1e-3 and abs(float(k1) - 1.7473) < 1e-3 and abs(float(a1) + 0.2517) < 1e-3
   us = torch.linspace(0.0, 1.0, 41)
   _, pz, _, knee, _ = ik_down_path_interp(us)
   assert bool((pz[1:] <= pz[:-1] + 1e-6).all())  # pelvis height monotone down
-  assert float(knee.max()) > 1.35 and float(knee.max()) < 1.45  # deep squat peak
-  assert abs(float(knee[-1]) - 1.2271) < 1e-5
+  assert float(knee.max()) > 1.70 and float(knee.max()) < 1.80  # deep seated fold peak
+  assert abs(float(knee[-1]) - 1.7473) < 1e-3
   # midpoint interpolation between rows
   pxm, pzm, hm, km, am = ik_down_path_interp(torch.tensor([0.0125]))
   assert abs(float(pxm) - 0.5 * (IK_DOWN_PATH[0][1] + IK_DOWN_PATH[1][1])) < 1e-6

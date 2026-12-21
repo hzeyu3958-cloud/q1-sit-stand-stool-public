@@ -93,16 +93,16 @@ class ReferenceCfg:
 
   seated_local_x: float = 0.06
   """Seated pelvis x in the stool frame (m): 6 cm in front of the seat centre."""
-  seated_pelvis_z: float = 0.33
+  seated_pelvis_z: float = 0.2387
   """Seated pelvis height (m); from the IK scan (root z=0.33, no forbidden
   contact, ~1 mm seat penetration, feet flat)."""
   down_time_s: float = 2.0
   """Duration of the standing -> seated reference path (s)."""
   rise_time_s: float = 1.5
   """Duration of the seated -> standing reference path after sit_achieved (s)."""
-  seated_hip_pitch: float = -1.1432  # -65.5 deg (IK pose at -0.16, 0.33)
-  seated_knee: float = 1.3439        # 77.0 deg
-  seated_ankle_pitch: float = -0.2007  # -11.5 deg
+  seated_hip_pitch: float = -1.6150  # -92.5 deg (IK seated pose, seat_height 0.21 m)
+  seated_knee: float = 1.7470        # 100.1 deg (seat_height 0.21 m)
+  seated_ankle_pitch: float = -0.2520  # -14.4 deg (seat_height 0.21 m)
   arm_forward_rad: float = 0.0
   """Both shoulder_pitch targets; negative swings wrists forward (avoid stool)."""
   ik_down_path: bool = False
