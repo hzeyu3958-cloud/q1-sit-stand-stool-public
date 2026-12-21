@@ -1712,6 +1712,51 @@ def test_joint_soft_margin_and_arm_action_scale():
     assert after[key] == 0.25
 
 
+def test_ik_down_path_and_leg_clearance():
+  """Planted-feet IK table endpoints/monotonicity, leg clearance penalty and config wiring."""
+  from sit_stand.reference import IK_DOWN_PATH, ik_down_path_interp
+  from sit_stand.config import sync_reward_weights
+
+  assert len(IK_DOWN_PATH) == 41
+  assert IK_DOWN_PATH[0][0] == 0.0 and IK_DOWN_PATH[-1][0] == 1.0
+  px0, pz0, h0, k0, a0 = ik_down_path_interp(torch.tensor([0.0]))
+  px1, pz1, h1, k1, a1 = ik_down_path_interp(torch.tensor([1.0]))
+  assert abs(float(px0) - 0.22) < 1e-5 and abs(float(pz0) - 0.42) < 1e-5
+  assert abs(float(h0) + 0.061) < 1e-5 and abs(float(k0) - 0.162) < 1e-5
+  assert abs(float(px1) - 0.03) < 1e-5 and abs(float(pz1) - 0.3125) < 1e-5
+  assert abs(float(h1) + 1.2285) < 1e-5 and abs(float(k1) - 1.2271) < 1e-5 and abs(float(a1) + 0.0873) < 1e-5
+  us = torch.linspace(0.0, 1.0, 41)
+  _, pz, _, knee, _ = ik_down_path_interp(us)
+  assert bool((pz[1:] <= pz[:-1] + 1e-6).all())  # pelvis height monotone down
+  assert float(knee.max()) > 1.35 and float(knee.max()) < 1.45  # deep squat peak
+  assert abs(float(knee[-1]) - 1.2271) < 1e-5
+  # midpoint interpolation between rows
+  pxm, pzm, hm, km, am = ik_down_path_interp(torch.tensor([0.0125]))
+  assert abs(float(pxm) - 0.5 * (IK_DOWN_PATH[0][1] + IK_DOWN_PATH[1][1])) < 1e-6
+
+  # dense penalty: 0 beyond d0, linear inside, clipped above 1
+  env = _make_fake_env(stage="sit", phase=PHASE_SIT)
+  mm = {"leg_seat_clearance": torch.tensor([0.30, 0.03, -0.01])}
+  with mock.patch.object(rewards_mod, "compute_metrics", lambda _e: mm):
+    pen = rewards_mod.leg_seat_clearance_penalty(env, d0=0.06, max_penalty=5.0)
+  assert abs(float(pen[0])) < 1e-6
+  assert abs(float(pen[1]) - 0.5) < 1e-6
+  assert abs(float(pen[2]) - (0.07 / 0.06)) < 1e-5
+
+  # config wiring: default off, synced weight + params, reference flag default off
+  cfg = load_env_cfg("Q1-SitStand-Stool-v0")
+  assert "leg_seat_clearance" in cfg.rewards
+  assert cfg.rewards["leg_seat_clearance"].weight == 0.0
+  assert cfg.reference.ik_down_path is False
+  cfg.reward_weights.leg_seat_clearance = -1.0
+  cfg.leg_clearance.d0 = 0.08
+  sync_reward_weights(cfg)
+  term = cfg.rewards["leg_seat_clearance"]
+  assert term.weight == -1.0
+  assert abs(float(term.params["d0"]) - 0.08) < 1e-9
+  assert abs(float(term.params["shin_radius"]) - 0.038) < 1e-9
+
+
 if __name__ == "__main__":
   for fn in [
     test_registration,
@@ -1755,6 +1800,7 @@ if __name__ == "__main__":
     test_pitch_ema_and_extra_obs_terms,
     test_obs_extras_frame_counts,
     test_joint_soft_margin_and_arm_action_scale,
+    test_ik_down_path_and_leg_clearance,
   ]:
     fn()
     print("PASS", fn.__name__)

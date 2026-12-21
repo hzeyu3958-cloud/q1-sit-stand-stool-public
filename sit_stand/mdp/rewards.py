@@ -753,6 +753,28 @@ def wrist_seat_clearance_penalty(
   return active.float() * pen
 
 
+def leg_seat_clearance_penalty(
+  env,
+  d0: float = 0.06,
+  max_penalty: float = 5.0,
+  shin_radius: float = 0.038,
+) -> torch.Tensor:
+  """Dense 0..1 penalty when the shin/knee gets close to any stool box.
+
+    penalty = clip((d0 - clearance) / d0, 0, max_penalty)
+    clearance = min over both legs (knee_link, ankle_roll_link origins minus
+                shin_radius) to the seat slab and the 4 stool legs (m)
+
+  Active from t=0 (no phase gate) so it also shapes the descent. Training-side
+  shaping only; weight ``RewardWeightsCfg.leg_seat_clearance`` (default 0.0).
+  """
+  m = compute_metrics(env)
+  clear = m["leg_seat_clearance"]
+  d0f = max(float(d0), 1e-6)
+  pen = torch.clamp((d0f - clear) / d0f, min=0.0, max=float(max_penalty))
+  return pen
+
+
 def joint_soft_margin_penalty(
   env,
   margin: float = 0.08,

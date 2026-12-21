@@ -105,6 +105,12 @@ class ReferenceCfg:
   seated_ankle_pitch: float = -0.2007  # -11.5 deg
   arm_forward_rad: float = 0.0
   """Both shoulder_pitch targets; negative swings wrists forward (avoid stool)."""
+  ik_down_path: bool = False
+  """Use the planted-feet IK descent table (``reference.IK_DOWN_PATH``) instead
+  of the single smoothstep home->seated interpolation. The table keeps both
+  feet flat/planted on the floor, holds the CoM over the feet during the squat
+  and only shifts the pelvis back onto the seat once the butt is about to
+  contact it. Off by default so historical runs are unchanged."""
 
   seated_hip_roll_left: float | None = None
   seated_hip_roll_right: float | None = None
@@ -271,6 +277,26 @@ class WristClearanceCfg:
 
 
 @dataclass
+class LegClearanceCfg:
+  """Dense shin/knee clearance to the stool (training-side shaping, off by
+  default: ``RewardWeightsCfg.leg_seat_clearance = 0.0``).
+
+  2026-12-21 V-round audit: the reference descent passes the shin/knee only
+  2-5 cm from the seat front edge and ``forbidden_leg_contact`` only fires at
+  contact (no gradient before it), so deterministic rollouts clipped the stool
+  at 1.7 s. This box-SDF clearance (knee + ankle link origins minus the 3.8 cm
+  shin radius, min over both legs to all stool boxes) gives a smooth gradient.
+  Active from t=0 (no phase gate) so it shapes the descent too.
+  """
+
+  d0: float = 0.06
+  """Surface clearance (m) below which the penalty starts (0..1 over d0)."""
+  max_penalty: float = 5.0
+  shin_radius: float = 0.038
+  """Shin/knee capsule radius subtracted from the link-origin box SDF."""
+
+
+@dataclass
 class JointSoftMarginCfg:
   """Dense hinge penalty for approaching soft joint position limits
   (training-side shaping, off by default: ``RewardWeightsCfg.joint_soft_margin = 0.0``).
@@ -409,6 +435,8 @@ class RewardWeightsCfg:
   """One-sided guard against leaning back while seated (NEGATIVE, default off)."""
   wrist_seat_clearance: float = 0.0
   """Dense paw/wrist-to-seat clearance penalty (NEGATIVE, default off)."""
+  leg_seat_clearance: float = 0.0
+  """Dense shin/knee-to-stool clearance penalty (NEGATIVE, default off)."""
   joint_soft_margin: float = 0.0
   """Dense hinge penalty for approaching soft joint position limits
   (NEGATIVE, default off; see JointSoftMarginCfg)."""
@@ -483,6 +511,7 @@ class SitStandEnvCfg(ManagerBasedRlEnvCfg):
   load_balance: LoadBalanceCfg = field(default_factory=LoadBalanceCfg)
   foot_drift: FootDriftCfg = field(default_factory=FootDriftCfg)
   wrist_clearance: WristClearanceCfg = field(default_factory=WristClearanceCfg)
+  leg_clearance: LegClearanceCfg = field(default_factory=LegClearanceCfg)
   joint_soft_margin: JointSoftMarginCfg = field(default_factory=JointSoftMarginCfg)
   obs_extras: bool = False
   """TRAINING-side switch: append the 2026-12-21 audit features to the
@@ -633,6 +662,7 @@ def make_sit_stand_env_cfg(
   load_balance = LoadBalanceCfg()
   foot_drift = FootDriftCfg()
   wrist_clearance = WristClearanceCfg()
+  leg_clearance = LegClearanceCfg()
   joint_soft_margin = JointSoftMarginCfg()
   w = weights_for_stage(stage)
   rand = randomization_for_stage(stage)
@@ -1043,6 +1073,15 @@ def make_sit_stand_env_cfg(
         "max_penalty": wrist_clearance.max_penalty,
       },
     ),
+    "leg_seat_clearance": RewardTermCfg(
+      func=smdp.leg_seat_clearance_penalty,
+      weight=w.leg_seat_clearance,
+      params={
+        "d0": leg_clearance.d0,
+        "max_penalty": leg_clearance.max_penalty,
+        "shin_radius": leg_clearance.shin_radius,
+      },
+    ),
     "foot_slip": RewardTermCfg(
       func=smdp.foot_slip_penalty,
       weight=w.foot_slip,
@@ -1151,6 +1190,7 @@ def make_sit_stand_env_cfg(
     load_balance=load_balance,
     foot_drift=foot_drift,
     wrist_clearance=wrist_clearance,
+    leg_clearance=leg_clearance,
     stool=stool,
     mods=mods,
     rand=rand,
@@ -1261,6 +1301,7 @@ _WEIGHT_FIELD_BY_TERM = {
   "pelvis_yaw": "pelvis_yaw",
   "torso_pitch_floor": "torso_pitch_floor",
   "wrist_seat_clearance": "wrist_seat_clearance",
+  "leg_seat_clearance": "leg_seat_clearance",
   "joint_soft_margin": "joint_soft_margin",
   "joint_vel_l2": "joint_vel_l2",
   "action_rate_l2": "action_rate_l2",
@@ -1429,6 +1470,13 @@ def sync_reward_weights(cfg: SitStandEnvCfg) -> SitStandEnvCfg:
       min_sit_frames=int(wc.min_sit_frames),
       active_only_in_sit=bool(wc.active_only_in_sit),
       max_penalty=float(wc.max_penalty),
+    )
+  if "leg_seat_clearance" in cfg.rewards:
+    lc = cfg.leg_clearance
+    cfg.rewards["leg_seat_clearance"].params.update(
+      d0=float(lc.d0),
+      max_penalty=float(lc.max_penalty),
+      shin_radius=float(lc.shin_radius),
     )
   if "joint_soft_margin" in cfg.rewards:
     jsm = cfg.joint_soft_margin

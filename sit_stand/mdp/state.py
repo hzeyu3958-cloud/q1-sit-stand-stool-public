@@ -33,7 +33,7 @@ import torch
 
 from mjlab.utils.lab_api.math import quat_apply_inverse
 
-from sit_stand.reference import seated_joint_targets, smoothstep
+from sit_stand.reference import ik_down_path_interp, seated_joint_targets, smoothstep
 
 PHASE_STAND_INIT = 0
 PHASE_SQUAT = 1
@@ -255,6 +255,18 @@ def _wrist_index(env, side: str) -> int:
     env,
     f"{side}_wrist_body_idx",
     lambda s=side: robot.body_names.index(f"{s}_wrist_yaw_link"),
+  )
+
+
+def _joint_index(env, name: str) -> int:
+  robot = env.scene["robot"]
+  return _get_index(env, f"joint_idx:{name}", lambda n=name: list(robot.joint_names).index(n))
+
+
+def _shin_body_index(env, side: str) -> int:
+  robot = env.scene["robot"]
+  return _get_index(
+    env, f"{side}_knee_body_idx", lambda s=side: robot.body_names.index(f"{s}_knee_link")
   )
 
 
@@ -534,6 +546,43 @@ def _raw_metrics(env) -> dict[str, torch.Tensor]:
   except Exception:
     pass
 
+  # Shin/knee clearance to the stool boxes (knee_link + ankle_roll_link origins
+  # minus the shin capsule radius, min over both legs). Consumed by the dense
+  # leg_seat_clearance reward (default weight 0 = off).
+  leg_clearance = torch.full((b,), 10.0, device=dev)
+  try:
+    _leg_cfg = getattr(getattr(env, "cfg", None), "leg_clearance", None)
+    _shin_r = float(getattr(_leg_cfg, "shin_radius", 0.038))
+    _sx0 = st.stool_pos[:, 0]
+    _sy0 = st.stool_pos[:, 1]
+    _leg_inset = float(getattr(stool_cfg, "leg_inset", 0.02))
+    _leg_size = float(getattr(stool_cfg, "leg_size", 0.04))
+    _leg_h = float(getattr(stool_cfg, "seat_height", 0.24)) - float(getattr(stool_cfg, "seat_thickness", 0.04))
+    _lx = _hx - _leg_inset - 0.5 * _leg_size
+    _ly = _hy - _leg_inset - 0.5 * _leg_size
+    _boxes = [(_cx, _cy, _cz, _hx, _hy, _hz)]
+    for _sx in (-1.0, 1.0):
+      for _sy in (-1.0, 1.0):
+        _boxes.append(
+          (_sx0 + _sx * _lx, _sy0 + _sy * _ly, 0.5 * _leg_h, 0.5 * _leg_size, 0.5 * _leg_size, 0.5 * _leg_h)
+        )
+    for _side in ("left", "right"):
+      for _bidx in (_shin_body_index(env, _side), _foot_index(env, _side)):
+        _p = d.body_link_pos_w[:, _bidx, :]
+        for _bx, _by, _bz, _bhx, _bhy, _bhz in _boxes:
+          _q = torch.stack(
+            [
+              torch.abs(_p[:, 0] - _bx) - _bhx,
+              torch.abs(_p[:, 1] - _by) - _bhy,
+              torch.abs(_p[:, 2] - _bz) - _bhz,
+            ],
+            dim=-1,
+          )
+          _dist = torch.linalg.norm(torch.clamp(_q, min=0.0), dim=-1) - _shin_r
+          leg_clearance = torch.minimum(leg_clearance, _dist)
+  except Exception:
+    pass
+
   return {
     "pelvis_pos": pelvis,
     "pelvis_z": pelvis[:, 2],
@@ -576,6 +625,7 @@ def _raw_metrics(env) -> dict[str, torch.Tensor]:
     "fist_support_force": left_fist_force + right_fist_force,
     "fist_phase_ok": fist_phase_ok,
     "wrist_seat_clearance": wrist_clearance,
+    "leg_seat_clearance": leg_clearance,
   }
 
 
@@ -769,14 +819,33 @@ def _step_phase_machine(env, ids: torch.Tensor) -> None:
   u_rise = torch.clamp(st.rise_frames.float() * dt / max(ref.rise_time_s, 1e-6), 0.0, 1.0)
   s_rise = smoothstep(u_rise)
 
+  down_j = st.home_joint_pos + s_down.unsqueeze(-1) * (st.seated_joint_pos - st.home_joint_pos)
+  ref_down = st.stand_local + s_down.unsqueeze(-1) * (st.seat_local - st.stand_local)
+  if bool(getattr(ref, "ik_down_path", False)):
+    # Planted-feet IK descent: feet stay flat/planted, the CoM stays over the
+    # feet during the squat, and the pelvis slides back onto the seat only at
+    # the end (table end = seated pose). Only the 6 leg pitch joints + pelvis
+    # x/z come from the table; all other joints keep the smoothstep blend.
+    _px, _pz, _hip, _knee, _ank = ik_down_path_interp(u_down, device=st.ref_joint_pos.device)
+    down_j = down_j.clone()
+    for _side in ("left", "right"):
+      down_j[:, _joint_index(env, f"{_side}_hip_pitch_joint")] = _hip
+      down_j[:, _joint_index(env, f"{_side}_knee_joint")] = _knee
+      down_j[:, _joint_index(env, f"{_side}_ankle_pitch_joint")] = _ank
+    _dl = st.stand_local.clone()
+    _dl[:, 0] = st.stand_local[:, 0] + (_px - 0.22)
+    _dl[:, 2] = st.stand_local[:, 2] + (_pz - 0.42)
+    ref_down = _dl
+    if not allow_rise:
+      down_j = torch.where(st.sit_achieved.unsqueeze(-1), st.seated_joint_pos, down_j)
+      ref_down = torch.where(st.sit_achieved.unsqueeze(-1), st.seat_local, ref_down)
   ref_j = torch.where(
     use_rise.unsqueeze(-1),
     st.seated_joint_pos + s_rise.unsqueeze(-1) * (st.home_joint_pos - st.seated_joint_pos),
-    st.home_joint_pos + s_down.unsqueeze(-1) * (st.seated_joint_pos - st.home_joint_pos),
+    down_j,
   )
   st.ref_joint_pos = torch.where(act.unsqueeze(-1), ref_j, st.ref_joint_pos)
 
-  ref_down = st.stand_local + s_down.unsqueeze(-1) * (st.seat_local - st.stand_local)
   ref_up = st.seat_local + s_rise.unsqueeze(-1) * (st.stand_local - st.seat_local)
   ref_local = torch.where(use_rise.unsqueeze(-1), ref_up, ref_down)
   st.ref_pelvis_local = torch.where(act.unsqueeze(-1), ref_local, st.ref_pelvis_local)

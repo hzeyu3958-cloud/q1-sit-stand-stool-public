@@ -263,7 +263,7 @@ def main() -> None:
       "        --allow-missing-train-config if you really want the defaults."
     )
   if train_env_yaml:
-    for key in ("elbow_cap", "ankle_cap", "balance_tracking", "landing_gating", "load_shaping", "reference", "thresholds"):
+    for key in ("elbow_cap", "ankle_cap", "balance_tracking", "landing_gating", "load_shaping", "reference", "thresholds", "wrist_clearance", "leg_clearance", "joint_soft_margin"):
       src = train_env_yaml.get(key)
       if isinstance(src, dict):
         dst = getattr(cfg, key)
