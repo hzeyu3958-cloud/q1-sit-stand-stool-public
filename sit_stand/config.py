@@ -653,6 +653,12 @@ def make_sit_stand_env_cfg(
   stool = StoolCfg()
   mods = ModParamsCfg()
   th = ThresholdsCfg()
+  if stage == "rise15":
+    # Sit -> hold 15 s -> stand up.  The state machine reads sit_hold_time from
+    # env.cfg.thresholds at runtime; set it here too because the training entry
+    # constructs the env cfg directly with the CLI stage (apply_stage_defaults
+    # is only called when the stage string is overridden later, e.g. in eval).
+    th.sit_hold_time = 15.0
   ref = ReferenceCfg()
   elbow_cap = ElbowCapCfg()
   ankle_cap = AnkleCapCfg()
@@ -828,6 +834,12 @@ def make_sit_stand_env_cfg(
       enable_corruption=False,
     ),
   }
+  if stage == "rise15":
+    # Keep the actor's phase_progress feature at its trained 1.0 s saturation
+    # (the resumed sit policy expects sit_frames/hold saturated after 1 s).
+    for group in observations.values():
+      if "phase_progress" in group.terms:
+        group.terms["phase_progress"].params["sit_hold_time"] = 1.0
 
   # --------------------------------------------------------------- actions
   # q_target = reference_joint_pos(time, phase) + scale * action
@@ -1553,6 +1565,10 @@ def sync_obs_extras(cfg: SitStandEnvCfg) -> SitStandEnvCfg:
     if group is None:
       continue
     group.terms = _make_obs_terms(cfg.thresholds, critic=critic, extras=True)
+    if getattr(cfg, "stage", "") == "rise15" and "phase_progress" in group.terms:
+      # Keep the trained 1.0 s saturation of the phase_progress feature even
+      # though the state machine waits 15 s before allowing the rise.
+      group.terms["phase_progress"].params["sit_hold_time"] = 1.0
   return cfg
 
 
@@ -1623,12 +1639,10 @@ def apply_stage_defaults(cfg: SitStandEnvCfg, stage: str) -> SitStandEnvCfg:
     cfg.thresholds.sit_hold_time = 15.0
     if "sit_progress" in cfg.rewards:
       cfg.rewards["sit_progress"].params["hold_frames"] = int(round(15.0 / CONTROL_DT))
-    try:
-      for grp in cfg.observations.values():
-        if "phase_progress" in grp:
-          grp["phase_progress"].params["sit_hold_time"] = 15.0
-    except Exception:
-      pass
+    # NOTE: the ``phase_progress`` observation keeps its trained 1.0 s scale on
+    # purpose. Rescaling it to 15 s changes an actor input feature for the
+    # resumed sit policy (sat at 1.0 after 1 s), which made it fall at ~1.3 s
+    # in the first Z round. The 15 s requirement lives in the state machine.
   cfg.backward_penalty_until_sit_achieved = False
   cfg.backward_penalty_after_sit_achieved = False
   cfg.backward_penalty_only_after_sit_achieved = False

@@ -1773,6 +1773,12 @@ def test_rise15_stage():
   assert w.sit_progress > 0.0
   assert cfg.rewards["sit_progress"].params["stop_after_achieved"] is True
   assert cfg.rewards["seat_support"].params["require_sit_ok"] is False
+  # Direct construction (training entry path): thresholds / hold_frames / obs scale
+  cfg_d = make_sit_stand_env_cfg(stage="rise15")
+  assert abs(cfg_d.thresholds.sit_hold_time - 15.0) < 1e-9
+  assert cfg_d.rewards["sit_progress"].params["hold_frames"] == 750
+  assert abs(cfg_d.observations["actor"].terms["phase_progress"].params["sit_hold_time"] - 1.0) < 1e-9
+  assert abs(cfg_d.observations["critic"].terms["phase_progress"].params["sit_hold_time"] - 1.0) < 1e-9
 
 
 if __name__ == "__main__":
