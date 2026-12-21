@@ -523,7 +523,7 @@ def _raw_metrics(env) -> dict[str, torch.Tensor]:
   # this task (same assumption as the stool frame above). Consumed by the
   # dense wrist_seat_clearance reward (default weight 0 = off).
   stool_cfg = getattr(getattr(env, "cfg", None), "stool", None)
-  _hx = 0.5 * float(getattr(stool_cfg, "seat_depth", 0.34))
+  _hx = 0.5 * float(getattr(stool_cfg, "seat_depth", 0.30))
   _hy = 0.5 * float(getattr(stool_cfg, "seat_width", 0.42))
   _hz = 0.5 * float(getattr(stool_cfg, "seat_thickness", 0.04))
   wrist_clearance = torch.full((b,), 10.0, device=dev)
@@ -839,14 +839,27 @@ def _step_phase_machine(env, ids: torch.Tensor) -> None:
     if not allow_rise:
       down_j = torch.where(st.sit_achieved.unsqueeze(-1), st.seated_joint_pos, down_j)
       ref_down = torch.where(st.sit_achieved.unsqueeze(-1), st.seat_local, ref_down)
-  ref_j = torch.where(
-    use_rise.unsqueeze(-1),
-    st.seated_joint_pos + s_rise.unsqueeze(-1) * (st.home_joint_pos - st.seated_joint_pos),
-    down_j,
-  )
-  st.ref_joint_pos = torch.where(act.unsqueeze(-1), ref_j, st.ref_joint_pos)
-
+  rise_j = st.seated_joint_pos + s_rise.unsqueeze(-1) * (st.home_joint_pos - st.seated_joint_pos)
   ref_up = st.seat_local + s_rise.unsqueeze(-1) * (st.stand_local - st.seat_local)
+  if bool(getattr(ref, "ik_down_path", False)):
+    # Sit-to-stand along the reversed IK table: the same planted-feet pose
+    # sequence as the descent, traversed backwards (seat -> squat forward ->
+    # stand). The plain smoothstep blend pushes the feet up to 3.9 cm into the
+    # floor and slides them 3 cm at mid-rise, which blocked rise attempts.
+    _rpx, _rpz, _rhip, _rknee, _rank = ik_down_path_interp(
+      1.0 - u_rise, device=st.ref_joint_pos.device
+    )
+    rise_j = rise_j.clone()
+    for _side in ("left", "right"):
+      rise_j[:, _joint_index(env, f"{_side}_hip_pitch_joint")] = _rhip
+      rise_j[:, _joint_index(env, f"{_side}_knee_joint")] = _rknee
+      rise_j[:, _joint_index(env, f"{_side}_ankle_pitch_joint")] = _rank
+    _ul = st.stand_local.clone()
+    _ul[:, 0] = st.stand_local[:, 0] + (_rpx - 0.22)
+    _ul[:, 2] = st.stand_local[:, 2] + (_rpz - 0.42)
+    ref_up = _ul
+  ref_j = torch.where(use_rise.unsqueeze(-1), rise_j, down_j)
+  st.ref_joint_pos = torch.where(act.unsqueeze(-1), ref_j, st.ref_joint_pos)
   ref_local = torch.where(use_rise.unsqueeze(-1), ref_up, ref_down)
   st.ref_pelvis_local = torch.where(act.unsqueeze(-1), ref_local, st.ref_pelvis_local)
   st.down_progress = torch.where(act, s_down, st.down_progress)

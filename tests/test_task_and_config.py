@@ -118,7 +118,7 @@ def test_stool_and_randomization():
   # Q1 standing knee-joint height 0.231 m).
   assert abs(cfg.stool.seat_height - 0.21) < 1e-9
   assert abs(cfg.stool.seat_width - 0.42) < 1e-9
-  assert abs(cfg.stool.seat_depth - 0.34) < 1e-9
+  assert abs(cfg.stool.seat_depth - 0.30) < 1e-9
   assert abs(cfg.stool.pos_x - (-0.22)) < 1e-9
   assert cfg.stool.friction > 0.0
   # The seated pelvis reference must be clearly below standing height and

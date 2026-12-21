@@ -70,3 +70,14 @@
 - 对比：T/U/V/W/X 从零线全 0/6（最好 0.48 s），微调线最好 10/20（旧凳高旧参考）。本轮第一次从零训练过关，直接 40/40。
 - 关键改动归因（待消融确认）：样本量 ×60（29.5M vs 0.46M/段）、`soft_limit_terminate=False` 消除 W/X 轮的 4.1 s 软限位早终止、0.21 m 凳高 + 自洽 IK 参考、`obs_extras`；本轮的奖励仍是时间驱动参考跟踪（实验建议的阶段机 + 状态驱动目标尚未落地）。
 - 遗留：`model_299/model_349` 的 6 回合筛选仅作学习曲线参考；阶段二（60 s + 扰动）与阶段三 STAND 起身未开始；坐姿自然度/僵硬问题待渲染视频复核。
+
+## 2026-12-21 深夜：Z 轮（rise15 起身）失败诊断、修正与 Z6
+
+- **Z 轮（rise15 首版）**：`sit_hold_time=15 s` 未在 `make_sit_stand_env_cfg` 生效，实际 1 s 即触发起身；修复后 Z2/Z3 又因 `phase_progress` 观测尺度被改成 15 s 分布漂移。Z4（21:40，从 model_399 续训 400 轮）正常开训，训练末轮回合长度 ~1400/1500，但 `success` 始终 0。
+- **Z4 评测**：末检查点 `model_798` 在 rise15 口径下 6/6 失败，全部 `joint_soft_limit` @1.66 s。原因：Z4 训练时 `soft_limit_terminate=False`（按 实验建议关闭软限位终止），而 `evaluate_sit_stand.py` 不恢复该开关、评测仍按软限位失败终止；训练中 `joint_soft_margin` 惩罚从 −0.9 恶化到 −91，策略漂移越界。中间检查点 `model_448` 仍可坐满 15.2 s，约 18.2 s 尝试起身（pelvis_z 0.34）后 `forbidden_leg_contact`。
+- **起身参考几何不自洽**：上升段为关节线性 + 骨盆线性插值，CPU FK 校核显示 s≈0.5 时脚底穿地 3.9 cm、前后滑动 3 cm（下降段已用 IK 表修复，上升段未同步）。
+- **奖励量级**：Z4 末轮 `rise_progress` 0.11、`final_stand` 0.007、`success` 0，而坐姿侧分项合计 ~400，起身激励形同虚设。
+- **Z5（22:27，400 轮）修正**：训练恢复 `soft_limit_terminate=True`（与评测一致），`joint_soft_margin=-5.0`；上升段用反向 IK 表（`ik_down_path` 倒序）；`rise_time_s=2.0`；`rise_prep=3, rise_progress=8, final_stand=8, success=30`。训练末轮 `rise_progress≈1.0`、`final_stand=0`、`success=0`，主要终止 `forbidden_leg_contact`。评测 `model_648/698`：能坐满 15.2 s，约 17.1 s 离座尝试起身，但未达站高，30 s 时回到座面（pelvis_z≈0.256、tilt≈0.44）。
+- **膝-凳间隙**：座深 0.34 m 时 IK 路径全程膝-凳最小间隙仅 1.6 cm（起点/终点），跟踪误差 2 cm 即 `forbidden_leg_contact`。座深改 0.30 m（中心不变）后最小间隙 3.6–4.1 cm、中段 4.4–6.4 cm，骨盆仍距前沿 12 cm。`evaluate_sit_stand.py` 增加从 `env.yaml` 恢复 `stool` 几何（from_training 83 字段），旧检查点按各自训练几何评测。model_399 在 0.30 m 几何下评测仍 20 s 坐稳 18.22 s（support 0.57）。
+- **Z6（23:18 启动）**：同 Z5 配方 + 座深 0.30 m（`--env.reward_weights.leg_seat_clearance=-1.5`），3072 env × 24 步，30 s 回合，400 轮，seed 42，从 model_399 续训；日志 `logs/stage1z6/train_rise.log`。
+

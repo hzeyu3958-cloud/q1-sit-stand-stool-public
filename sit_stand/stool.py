@@ -35,8 +35,12 @@ class StoolCfg:
   standing pelvis so the robot can actually lower itself onto it."""
   seat_width: float = 0.42
   """Seat width, y direction (m)."""
-  seat_depth: float = 0.34
-  """Seat depth, x direction (m)."""
+  seat_depth: float = 0.30
+  """Seat depth, x direction (m). Lowered from 0.34 m on 2026-12-21 evening:
+  with 0.34 m the knee-stool clearance along the IK sit/rise path was only
+  1.6-2.0 cm (any 2 cm tracking error hits the seat, ``forbidden_leg_contact``);
+  0.30 m moves the front edge back 2 cm and raises the clearance to 3.6-4.1 cm
+  while the seated pelvis still sits 12 cm behind the front edge."""
   seat_thickness: float = 0.04
   """Seat slab thickness (m)."""
   leg_size: float = 0.04
