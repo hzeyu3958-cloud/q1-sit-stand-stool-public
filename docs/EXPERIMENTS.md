@@ -58,3 +58,15 @@
 - 新增 `--env.soft_limit_terminate=False`：训练侧不再因关节软限位终止，靠 `joint_soft_margin` 稠密惩罚；评测本就不因软限位终止。
 - **Y 轮**：3072 env × 24 步/轮、前 400 轮 12 s 回合、warm 配方 + 0.21 m 新 IK 参考 + `obs_extras` + `joint_soft_margin=-2.0`、seed 42、每 25 轮存点；约 4–6 s/轮。日志 `logs/stage1y/train_long.log`。
 - **本轮设计要点**：样本预算差 2–3 个数量级（0.46M vs 20–100M+，稳健 100–500M）；改“阶段机+状态驱动目标”（进度 ρ=clip((0.42−z)/(0.42−0.2387))索引参考，8–10 项起步，跟踪项 ≤ 正奖励 20–30%，显式 −10 终止）；`obs_extras` 开、非对称 critic（特权信息）、actor 加阶段 one-hot+ρ；座深 0.34→0.30 使膝-凳间隙 ≥3 cm；评测改 64–256 并行种子 + Wilson 区间（16/20×2 种子≈要求真实通过率 0.88–0.90）；阶段二 90 s 回合 γ 0.997、推力课程 1→3→5 N·s。Q7（下一步优先级）在转贴中被截断。
+
+## 2026-12-21 20:30 Y 轮结果：从零线首次通过阶段一（双种子 20/20）
+
+- 配置：3072 env × 24 步/轮、前 400 轮 12 s 回合、warm 配方 + 0.21 m 新 IK 参考 + `obs_extras` + `joint_soft_margin=-2.0` + `soft_limit_terminate=False`，seed 42，约 32 分钟 / 29.5M 样本（48 步基准时 3072 env 16.2k samples/s；24 步实际 ~5 s/轮）。
+- 训练末轮（iter 399）：`Mean episode length 600.00/600`（12 s 全部跑满），各早终止（tilt / base_height / forbidden_leg / forbidden_torso / joint_soft_limit）均为 0；`sit_progress 80.1`、`seat_support 69.8`、`load_dense 69.4`、`long_sit_progress 12.6`、`ref_tracking 65.1`、`joint_soft_margin -5.28`。
+- 验收评测（20 s 回合、15 s 目标、判据未改，`model_399.pt`，`evaluate_sit_stand.py`）：
+  - seed 123：**20/20 pass**，`sit_hold` 20/20，中位连续坐稳 `18.22 s`（1.78 s 落座后一直坐到 20 s 末帧）；
+  - seed 42：**20/20 pass**，同样 `18.22 s`。
+  - 回合末帧：`pelvis_z=0.2512`、`tilt≈0.268`（阈值 0.45）、座面承重 `max_sup≈0.52–0.63`、`reason=None`。
+- 对比：T/U/V/W/X 从零线全 0/6（最好 0.48 s），微调线最好 10/20（旧凳高旧参考）。本轮第一次从零训练过关，直接 40/40。
+- 关键改动归因（待消融确认）：样本量 ×60（29.5M vs 0.46M/段）、`soft_limit_terminate=False` 消除 W/X 轮的 4.1 s 软限位早终止、0.21 m 凳高 + 自洽 IK 参考、`obs_extras`；本轮的奖励仍是时间驱动参考跟踪（实验建议的阶段机 + 状态驱动目标尚未落地）。
+- 遗留：`model_299/model_349` 的 6 回合筛选仅作学习曲线参考；阶段二（60 s + 扰动）与阶段三 STAND 起身未开始；坐姿自然度/僵硬问题待渲染视频复核。
