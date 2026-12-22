@@ -115,10 +115,9 @@
 - 实验建议的后续判停：iter 50 平均回合长度应 >100 步且 tilt 终止占比 <30%；iter 200 离座率 >50%。快速验收门槛 `final_stand_ok ≥116/128` 且每 seed ≥56/64。
 
 ## 2026-12-22 13:45：A3（记录 Q1/Q2/Q3 修正）
-
-- A2 按 实验建议停止：只改 pitch 奖励列、关节指令列仍从 −1.615 弯到 −2.10，且 actor 冻结期数据显示回合长度仍 ~33 步、tilt 终止主导，坐实主因未修。
-- 重求 IK：从 4096 个快照里取最接近均值的一个（#861），锁定根位姿与两腿 hip_roll/hip_yaw/ankle_roll、腰、双臂，用 Gauss-Newton 对每腿 hip_pitch/knee/ankle_pitch 解脚底 z/脚体 pitch/脚中心 x；u=0 自检误差 3e-6（原样解回快照关节）。脚目标在 u>0.45 后平滑回到地面 z=0、pitch=0、站立脚位；前倾峰值髋指令 −1.76（原表 −2.10），踝最低 −0.44（远离 −0.785 限位）。
-- 指令拼接：，s 在 u=0.5→1 从 0 到 1；骨盆/pitch 仍用真实快照起点。生成表已写回 。
-- 新增  观测维（actor 94→95、critic 98→99），放在观测组末尾；新检查点  的 mlp.0.weight 增零列、obs normalizer mean/var/std 分别为 0/1/1，保证加维后 u=0 行为等价。
-- 训练入口新增 ：resume 时跳过 optimizer 状态（避免旧动量/旧 lr），显式设 lr=3e-4；critic 预热 25 轮后打印 actor 权重最大变化，自检为 0。
-- A3 冒烟 30 轮：平均回合长度从 65 步升到 73 步（A2 同阶段约 33 步），冻结自检通过；A3 长训 13:47 启动，日志 。
+- A2 按 实验建议停止：只改 pitch 奖励列、关节指令列仍从 -1.615 弯到 -2.10，actor 冻结期数据显示回合长度仍约 33 步、tilt 终止主导，坐实主因未修。
+- 重求 IK：从 4096 个快照里取最接近均值的一个（#861），锁定根位姿与两腿 hip_roll/hip_yaw/ankle_roll、腰、双臂，用 Gauss-Newton 对每腿 hip_pitch/knee/ankle_pitch 解脚底 z、脚体 pitch、脚中心 x；u=0 自检误差 3e-6，可原样解回快照关节。脚目标在 u>0.45 后平滑回到地面 z=0、pitch=0、站立脚位；前倾峰值髋指令 -1.76（原表 -2.10），踝最低 -0.44（远离 -0.785 限位）。
+- 指令拼接：q_ref(u) = q_IK(u) + (q_row0 - q_IK(0)) * (1 - s(u))，s 在 u=0.5 到 1 从 0 平滑升到 1；骨盆/pitch 仍用真实快照起点。生成表已写回 reference.IK_RISE_PATH。
+- 新增 rise_u 观测维（actor 94→95、critic 98→99），放在观测组末尾；新检查点 model_399_riseu.pt 的 mlp.0.weight 增零列、obs normalizer mean/var/std 分别为 0/1/1，保证加维后 u=0 行为等价。
+- 训练入口新增 --load_optimizer=False：resume 时跳过 optimizer 状态（避免旧动量/旧 lr），显式设 lr=3e-4；critic 预热 25 轮后打印 actor 权重最大变化，自检为 0。
+- A3 冒烟 30 轮：平均回合长度从 65 步升到 73 步（A2 同阶段约 33 步），冻结自检通过；A3 长训 13:47 启动，日志 logs/stage1a/train_rise3.log。
