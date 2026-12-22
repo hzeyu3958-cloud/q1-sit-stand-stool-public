@@ -111,6 +111,8 @@ def find_ankle_action_indices(target_names) -> tuple[int, int]:
   return left[0], right[0]
 
 
+
+
 def cap_ankle_targets(
   raw_target: torch.Tensor,
   soft_lower: torch.Tensor,
@@ -149,6 +151,12 @@ class ReferenceJointPositionActionCfg(BaseActionCfg):
   ankle_cap_enabled: bool = False
   ankle_soft_margin: float = 0.03
   ankle_cap_k: float = 0.05
+  target_cap_enabled: bool = True
+  target_cap_margin: float = 0.012
+  """Hard clamp of ALL targets to soft limits minus this margin (final
+  safety net after the elbow/ankle smooth caps). Prevents command-driven
+  soft-limit terminations; joint_soft_margin reward still pulls the
+  policy away from riding the clamp band edges."""
 
   def build(self, env):
     return ReferenceJointPositionAction(self, env)
@@ -227,6 +235,18 @@ class ReferenceJointPositionAction(BaseAction):
     else:
       safe_ankle = raw_ankle
       ankle_limited = torch.zeros_like(raw_ankle, dtype=torch.bool)
+
+    # Generic target clamp (2026-12-22): the adapted standing policy held a
+    # systematic post-stand bias (right_ankle_roll +0.52 rad, then
+    # left_ankle_pitch past -0.724 once roll was clamped) that rode joints
+    # out of their soft limits ~1 s after success. Clamping ALL targets to
+    # the soft limits minus a margin removes every command-driven path to the
+    # joint_soft_limit termination; PD lag keeps actual joints inside bounds.
+    if getattr(self.cfg, "target_cap_enabled", True):
+      t_lo = self._entity.data.soft_joint_pos_limits[:, self._target_ids, 0]
+      t_hi = self._entity.data.soft_joint_pos_limits[:, self._target_ids, 1]
+      m_t = float(getattr(self.cfg, "target_cap_margin", 0.012))
+      target = torch.clamp(target, t_lo + m_t, t_hi - m_t)
 
     # Diagnostics for evaluate/diagnose (last processed control step).
     self.elbow_raw_target_last = raw_elbow.detach()

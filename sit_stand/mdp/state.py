@@ -98,6 +98,7 @@ class SitStandState:
   rise_phi_max: torch.Tensor        # [B] highest rise height fraction reached
   rise_seat_frames: torch.Tensor    # [B] long consecutive frames on seat in RISE
   unload_frames: torch.Tensor       # [B] long consecutive frames unloading while seated
+  stand_anchor_xy: torch.Tensor     # [B,2] pelvis world xy at STAND_FINAL entry (hold anchor)
 
 
 def _cfg_parts(env):
@@ -169,6 +170,7 @@ def get_state(env) -> SitStandState:
     rise_phi_max=z(),
     rise_seat_frames=l(),
     unload_frames=l(),
+    stand_anchor_xy=torch.zeros(b, 2, dtype=torch.float32, device=dev),
   )
   env.sit_stand_state = st
   return st
@@ -213,6 +215,7 @@ def reset_state(
   st.rise_phi_max[env_ids] = 0.0
   st.rise_seat_frames[env_ids] = 0
   st.unload_frames[env_ids] = 0
+  st.stand_anchor_xy[env_ids] = 0.0
   st.ever_seat_contact[env_ids] = False
   st.ever_support_ok[env_ids] = False
   st.left_seat[env_ids] = False
@@ -818,6 +821,15 @@ def _step_phase_machine(env, ids: torch.Tensor) -> None:
   )
   _enter(up_ok, PHASE_STAND_FINAL)
   st.stand_frames = torch.where(up_ok, zeros_l, st.stand_frames)
+  # Anchor the hold: pelvis xy at the STAND_FINAL entry frame drives the
+  # stand_hold position term (backward drift toward the stool decays it).
+  if bool(up_ok.any()):
+    _scene = getattr(env, 'scene', None)
+    if _scene is not None:
+      _pxy = _scene['robot'].data.root_link_pos_w[:, :2]
+      st.stand_anchor_xy = torch.where(
+        up_ok.unsqueeze(-1), _pxy.to(st.stand_anchor_xy.dtype), st.stand_anchor_xy
+      )
 
   # 4 STAND_FINAL : continuous stand frames -> success (first time only)
   in_final = phase == PHASE_STAND_FINAL

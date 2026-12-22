@@ -171,6 +171,22 @@ class AnkleCapCfg:
 
 
 @dataclass
+class TargetCapCfg:
+  """Hard clamp of ALL joint targets inside the soft limits (default ON).
+
+  2026-12-22: the adapted standing policy held a systematic post-stand bias
+  (right_ankle_roll up to +0.52 rad vs a 0.3142 soft limit; after clamping
+  roll it redirected to left_ankle_pitch past -0.724). Clamping every target
+  to soft-limit minus margin removes all command-driven soft-limit
+  terminations while the joint_soft_margin reward still pulls the policy
+  away from riding the clamp edges.
+  """
+
+  enabled: bool = True
+  soft_margin: float = 0.012
+
+
+@dataclass
 class LoadShapingCfg:
   """Dense landing-position + load reward (new term ``load_dense``; weight 0
   by default, so existing stages/runs are unchanged unless enabled)."""
@@ -545,6 +561,7 @@ class SitStandEnvCfg(ManagerBasedRlEnvCfg):
   reward_weights: RewardWeightsCfg = field(default_factory=RewardWeightsCfg)
   elbow_cap: ElbowCapCfg = field(default_factory=ElbowCapCfg)
   ankle_cap: AnkleCapCfg = field(default_factory=AnkleCapCfg)
+  target_cap: TargetCapCfg = field(default_factory=TargetCapCfg)
   balance_tracking: BalanceTrackingCfg = field(default_factory=BalanceTrackingCfg)
   landing_gating: LandingGatingCfg = field(default_factory=LandingGatingCfg)
   load_shaping: LoadShapingCfg = field(default_factory=LoadShapingCfg)
@@ -714,8 +731,8 @@ def make_sit_stand_env_cfg(
     # Stage A curriculum: seated-init -> rise -> stand (10 s episodes).
     th.sit_hold_time = 0.5            # re-arm hold after a failed attempt
     th.max_tilt_rad = 0.80            # lean phase peaks at 0.56 rad
-    th.stand_tilt_max = 0.25  # 2026-12-22 diag: 0.20 flickers, blocks 40-frame stand hold
-    th.stand_height_tol = 0.02        # pz >= 0.40 m
+    th.stand_tilt_max = 0.20  # 2026-12-22 evening: paired trace check PASSED (62/64 -> 62/64, zero loss, median 0.064 / p95 0.117) — adopted per 记录 rule
+    th.stand_height_tol = 0.031       # pz >= 0.389 m (standing ref pz 0.409, same 19mm slack as before)
     th.stand_foot_load_min = 0.30     # each foot >= 30% body weight
     ref.seated_local_x = 0.03
     ref.seated_pelvis_z = 0.2387
@@ -728,6 +745,7 @@ def make_sit_stand_env_cfg(
     ref.rise_time_s = 2.2
   elbow_cap = ElbowCapCfg()
   ankle_cap = AnkleCapCfg()
+  target_cap = TargetCapCfg()
   balance_tracking = BalanceTrackingCfg()
   landing_gating = LandingGatingCfg()
   load_shaping = LoadShapingCfg()
@@ -920,6 +938,8 @@ def make_sit_stand_env_cfg(
       elbow_cap_enabled=elbow_cap.enabled,
       elbow_soft_upper_margin=elbow_cap.soft_upper_margin,
       elbow_cap_k_below_u=elbow_cap.k_below_u,
+      target_cap_enabled=target_cap.enabled,
+      target_cap_margin=target_cap.soft_margin,
     ),
   }
 
@@ -1273,6 +1293,7 @@ def make_sit_stand_env_cfg(
     fist_assist_enabled=fist_assist,
     elbow_cap=elbow_cap,
     ankle_cap=ankle_cap,
+    target_cap=target_cap,
     balance_tracking=balance_tracking,
     landing_gating=landing_gating,
     load_shaping=load_shaping,
@@ -1286,7 +1307,7 @@ def make_sit_stand_env_cfg(
     leg_clearance=leg_clearance,
     rise_locked=(stage == "rise_a"),
     upright_track_ref=(stage == "rise_a"),
-    ref_tracking_post_success_scale=(0.25 if stage == "rise_a" else 1.0),
+    ref_tracking_post_success_scale=1.0,  # 2026-12-22 记录: full ref_tracking weight in STAND_FINAL
     obs_extras=(stage == "rise_a"),
     stool=stool,
     mods=mods,
@@ -1606,6 +1627,10 @@ def sync_reward_weights(cfg: SitStandEnvCfg) -> SitStandEnvCfg:
       act.ankle_cap_enabled = bool(ac.enabled)
       act.ankle_soft_margin = float(ac.soft_margin)
       act.ankle_cap_k = float(ac.k_inside)
+    tc = cfg.target_cap
+    if hasattr(act, "target_cap_enabled"):
+      act.target_cap_enabled = bool(tc.enabled)
+      act.target_cap_margin = float(tc.soft_margin)
   return cfg
 
 
@@ -1730,7 +1755,7 @@ def apply_stage_defaults(cfg: SitStandEnvCfg, stage: str) -> SitStandEnvCfg:
   cfg.support_reward_require_sit_ok = stage == "sit"
   cfg.rise_locked = stage == "rise_a"
   cfg.upright_track_ref = stage == "rise_a"
-  cfg.ref_tracking_post_success_scale = 0.25 if stage == "rise_a" else 1.0
+  cfg.ref_tracking_post_success_scale = 1.0  # 2026-12-22 记录: full ref_tracking weight
   cfg.obs_extras = bool(getattr(cfg, "obs_extras", False)) or stage == "rise_a"
   if stage == "rise15":
     # Sit -> hold 15 s -> stand up -> hold stand.  The state machine / reference

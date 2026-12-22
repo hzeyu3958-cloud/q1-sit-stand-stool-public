@@ -358,12 +358,22 @@ def final_stand_reward(env, hold_frames: int) -> torch.Tensor:
   return active.float() * progress
 
 
-def stand_hold_reward(env) -> torch.Tensor:
-  """Dense +1 per step while in a stable stand (STAND_FINAL + stand_ok)."""
+def stand_hold_reward(env, pos_sigma: float = 0.05) -> torch.Tensor:
+  """Dense hold reward while in a stable stand (STAND_FINAL + stand_ok).
+
+  2026-12-22 实验结论: multiplied by a Gaussian position-hold term
+  exp(-(dx^2+dy^2)/sigma^2), where (dx,dy) is the pelvis offset from its
+  STAND_FINAL entry position. Backward drift toward the stool decays the
+  reward before the knee ever touches it, attacking forbidden_leg_contact
+  and the left_ankle_pitch soft-limit deaths at the source.
+  """
   m = compute_metrics(env)
   st = get_state(env)
   active = m["stand_ok"] & (st.phase == PHASE_STAND_FINAL)
-  return active.float()
+  _pxy = env.scene["robot"].data.root_link_pos_w[:, :2]
+  d2 = ((_pxy - st.stand_anchor_xy) ** 2).sum(dim=-1)
+  pos_term = torch.exp(-d2 / (pos_sigma ** 2))
+  return active.float() * pos_term
 
 
 def success_once(env) -> torch.Tensor:

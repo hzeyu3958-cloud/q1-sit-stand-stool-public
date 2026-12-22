@@ -232,7 +232,7 @@ def _seat_friction(env) -> float | None:
 
 def main() -> None:
   args = tyro.cli(EvalArgs)
-  if args.stage not in ("sit", "rise15", "full", "randomized"):
+  if args.stage not in ("sit", "rise15", "rise_a", "full", "randomized"):
     raise SystemExit("--stage must be one of sit / rise15 / full / randomized")
   render = args.render.lower() in ("true", "1", "yes")
   out_dir = Path(args.out_dir)

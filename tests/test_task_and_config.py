@@ -341,6 +341,7 @@ def _make_fake_env(stage: str = "full", phase: int = PHASE_STAND_INIT):
     rise_phi_max=z(),
     rise_seat_frames=l(),
     unload_frames=l(),
+    stand_anchor_xy=torch.zeros(b, 2),
   )
   env = SimpleNamespace(
     num_envs=b,
@@ -352,6 +353,9 @@ def _make_fake_env(stage: str = "full", phase: int = PHASE_STAND_INIT):
       stage=stage, thresholds=ThresholdsCfg(), reference=ReferenceCfg(),
       rise_locked=False, upright_track_ref=False, ref_tracking_post_success_scale=1.0,
     ),
+    scene={'robot': SimpleNamespace(
+      data=SimpleNamespace(root_link_pos_w=torch.zeros(b, 3)),
+    )},
   )
   return env
 
