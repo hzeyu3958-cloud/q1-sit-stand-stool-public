@@ -69,6 +69,8 @@ class TrainConfig:
   std_floor_enabled: bool = False
   """Clamp policy std per joint (0.35 for hip_pitch/knee/ankle_pitch, 0.20 otherwise)."""
   actor_freeze_iters: int = 0
+  load_optimizer: bool = True
+  """If False, resume loads actor/critic but not optimizer state."""
   """Freeze actor (including std) for the first N iterations to warm the critic."""
   """If > 0, overwrite the loaded policy Gaussian std_param with this value
   right after resume (for controlled small-noise fine-tuning experiments)."""
@@ -268,6 +270,7 @@ def _apply_std_floor_and_freeze(cfg: TrainConfig, env, runner, log_dir: Path) ->
       actor.update_normalization = orig_update_norm
     state["frozen"] = False
 
+  actor_snapshot = {k: v.detach().clone() for k, v in actor.state_dict().items()} if freeze_n > 0 else None
   if freeze_n > 0:
     _freeze()
   orig_update = alg.update
@@ -278,6 +281,9 @@ def _apply_std_floor_and_freeze(cfg: TrainConfig, env, runner, log_dir: Path) ->
       param.clamp_(min=lo)
     state["n"] += 1
     if state["frozen"] and state["n"] >= freeze_n:
+      if actor_snapshot is not None:
+        md = max(float((v - actor_snapshot[k]).abs().max()) for k, v in actor.state_dict().items())
+        print(f"[INFO] actor weight max change during critic warmup: {md:.3e}")
       _unfreeze()
       print(f"[INFO] actor unfrozen after {state['n']} iterations")
     return out
@@ -381,7 +387,16 @@ def run_train(task_id: str, cfg: TrainConfig, log_dir: Path) -> None:
       log_root_path, cfg.agent.load_run, cfg.agent.load_checkpoint
     )
     print(f"[INFO] Loading model checkpoint from: {resume_path}")
-    runner.load(str(resume_path))
+    _load_cfg = {
+      "actor": True, "critic": True,
+      "optimizer": bool(getattr(cfg, "load_optimizer", True)), "iteration": True,
+    }
+    runner.load(str(resume_path), load_cfg=_load_cfg)
+    if not bool(getattr(cfg, "load_optimizer", True)):
+      _lr = float(getattr(cfg.agent.algorithm, "learning_rate", 3e-4))
+      for _g in runner.alg.optimizer.param_groups:
+        _g["lr"] = _lr
+      print(f"[INFO] optimizer state skipped; lr reset to {_lr}")
     _record_restore_state(log_dir, str(resume_path), runner)
     if float(getattr(cfg, "std_override", 0.0)) > 0.0:
       _apply_std_override(float(cfg.std_override), runner, log_dir)

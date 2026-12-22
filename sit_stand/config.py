@@ -900,6 +900,9 @@ def make_sit_stand_env_cfg(
       enable_corruption=False,
     ),
   }
+  if stage == "rise_a":
+    for group in observations.values():
+      group.terms["rise_u"] = ObservationTermCfg(func=smdp.rise_u, params={})
   if stage == "rise15":
     # Keep the actor's phase_progress feature at its trained 1.0 s saturation
     # (the resumed sit policy expects sit_frames/hold saturated after 1 s).
@@ -1648,6 +1651,8 @@ def sync_obs_extras(cfg: SitStandEnvCfg) -> SitStandEnvCfg:
     if group is None:
       continue
     group.terms = _make_obs_terms(cfg.thresholds, critic=critic, extras=True)
+    if getattr(cfg, "stage", "") == "rise_a":
+      group.terms["rise_u"] = ObservationTermCfg(func=smdp.rise_u, params={})
     if getattr(cfg, "stage", "") == "rise15" and "phase_progress" in group.terms:
       # Keep the trained 1.0 s saturation of the phase_progress feature even
       # though the state machine waits 15 s before allowing the rise.

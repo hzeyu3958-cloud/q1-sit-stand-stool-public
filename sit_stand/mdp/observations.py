@@ -77,6 +77,16 @@ def phase_progress(
   return out.view(b, 5)
 
 
+def rise_u(env) -> torch.Tensor:
+  """Rise reference time fraction u in [0,1]; 0 outside the rise phase."""
+  st = get_state(env)
+  cfg = getattr(env, "cfg", None)
+  ref = getattr(cfg, "reference", None)
+  dt = float(env.step_dt)
+  u = torch.clamp(st.rise_frames.float() * dt / max(float(getattr(ref, "rise_time_s", 2.2)), 1e-6), 0.0, 1.0)
+  return torch.where(st.sit_achieved, u, torch.zeros_like(u)).unsqueeze(-1)
+
+
 def base_ang_vel(env) -> torch.Tensor:
   """Root angular velocity in the base frame (rad/s), shape (B, 3)."""
   robot = env.scene["robot"]
