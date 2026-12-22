@@ -102,3 +102,14 @@
 - **奖励/判定**：`rise_prep` 改为“实际前倾≥0.35 rad”而非时间进度（修掉坐满后原地不动白拿 3/步）；`rise_progress` 只奖励高度新高且双脚着地；新增 `stand_hold` +5/步（STAND_FINAL 且 stand_ok）、`success=200`；`ref_tracking` 在坐满后仍 2.0、成功后乘 0.25；`upright` 改为跟踪参考俯仰；起立期 `tilt_exceeded=0.80`、站定要求 pz≥0.40/tilt<0.20/每脚≥30% 体重/无座面接触。
 - **状态机锁相**：`rise_locked=True` 时离座后不回 PHASE_SIT；离座判定为 support<0.05 且 pz>0.27 连续 5 帧，回座判定 support>0.15 且 pz<0.29 连续 3 帧即 `rise_attempt_failed` 终止；3 s 未离座也终止。训练关软限位终止（课程阶段），靠 joint_soft_margin=-5 惩罚。
 - **A 轮训练中**：从 model_399 续训，3072 env×24 步、10 s 回合、lr 3e-4、std 重置到 0.35、600 轮（约 52 min），日志 `logs/stage1a/train_rise.log`。初始均值回合长度约 35 步、`tilt_exceeded` 为主要终止，待观察是否随训练增长。
+
+## 2026-12-22 13:30：记录 复核后的 A2 修正
+
+- 停掉 A1（iter 30/600）：平均回合长度 41 步、tilt_exceeded 主导，判定为探索噪声把前倾段推过 0.80 阈值，不是正常探索代价。
+- **std≈0 隔离诊断**（64 env、model_399、rise_a、软限位终止开）：仅 2/64 在 10 s 超时终止，终止时 pitch≈0.70、pelvis_x−heel≈−0.079 m、pz≈0.252（仍坐），success=0。说明确定性策略只会“坐着前倾”，早期倒地来自 std=0.35 的大噪声；且起点实际 CoM 代理在脚跟后 8 cm，需要前倾把重心移过去。
+- **参考表改起点**（不重新求 IK）：`IK_RISE_PATH` 的骨盆列改为从快照均值 (x=0.086, z=0.2517) 出发、u=0.5→1 平滑回原表；pitch 列改为从实测 0.288 出发、峰值 0.53（增量仅 0.24）；关节命令列保持原表（kinematically consistent、t=0 指令与 model_399 训练分布一致）。`ref_error` 起点从 5.6 cm 降到 0。
+- **rise_prep 置 0**：快照 reset 时已满 0.82，等于白发奖励；Stage A 不再使用该稠密项。
+- **std 下限 + critic 预热**：`scripts/train_sit_stand.py` 新增 `--std_floor_enabled` / `--actor_freeze_iters`；按 `_target_names` 把 hip_pitch/knee/ankle_pitch 的 std 下限设 0.35、其余 0.20，每次 `alg.update` 后 clamp；前 25 轮冻结 actor（含 std）并把 schedule 固定、关掉 actor obs norm 更新，然后解冻恢复 adaptive。
+- **训评一致**：A2 训练重新打开 `soft_limit_terminate=True`（与评测一致，避免 Z4 的训评不一致）。
+- A2 已启动（13:37，600 轮、3072 env、10 s、lr 3e-4、从 model_399 续训），日志 `logs/stage1a/train_rise2.log`；已确认 std floor 生效（6 个腿 pitch 维度 0.35，其余 0.20，冻结 25 轮）。
+- 实验建议的后续判停：iter 50 平均回合长度应 >100 步且 tilt 终止占比 <30%；iter 200 离座率 >50%。快速验收门槛 `final_stand_ok ≥116/128` 且每 seed ≥56/64。

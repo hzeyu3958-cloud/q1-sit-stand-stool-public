@@ -488,7 +488,7 @@ def weights_for_stage(stage: str) -> RewardWeightsCfg:
     w.ref_tracking = 2.0
     w.upright = 0.3
     w.feet_both = 0.1
-    w.rise_prep = 3.0
+    w.rise_prep = 0.0  # 记录 2026-12-22: snapshot already earns 0.82 at reset; remove free reward
     w.rise_progress = 8.0
     w.final_stand = 8.0
     w.stand_hold = 5.0

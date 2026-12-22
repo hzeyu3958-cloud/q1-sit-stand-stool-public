@@ -66,6 +66,10 @@ class TrainConfig:
   video_length: int = 200
   video_interval: int = 2000
   std_override: float = 0.0
+  std_floor_enabled: bool = False
+  """Clamp policy std per joint (0.35 for hip_pitch/knee/ankle_pitch, 0.20 otherwise)."""
+  actor_freeze_iters: int = 0
+  """Freeze actor (including std) for the first N iterations to warm the critic."""
   """If > 0, overwrite the loaded policy Gaussian std_param with this value
   right after resume (for controlled small-noise fine-tuning experiments)."""
 
@@ -206,6 +210,94 @@ def _apply_std_override(value: float, runner, log_dir: Path) -> None:
   print(f"[INFO] Policy std override: {info}")
 
 
+def _apply_std_floor_and_freeze(cfg: TrainConfig, env, runner, log_dir: Path) -> None:
+  """Clamp per-joint std and optionally freeze the actor for critic warmup."""
+  import json
+
+  import torch
+
+  alg = runner.alg
+  actor = alg.actor
+  dist = getattr(actor, "distribution", None)
+  if dist is None:
+    print("[WARN] no actor distribution; std floor / freeze skipped")
+    return
+  term = env.action_manager.get_term("joint_pos")
+  names = list(getattr(term, "_target_names", None) or getattr(term, "target_names", []))
+  if len(names) == 0:
+    names = list(env.scene["robot"].joint_names)
+  leg = torch.tensor(
+    [any(k in str(nm) for k in ("hip_pitch", "knee", "ankle_pitch")) for nm in names],
+    device=runner.device,
+  )
+  floor = torch.where(leg, 0.35, 0.20).float()
+  if hasattr(dist, "std_param"):
+    param = dist.std_param
+    lo = floor
+  elif hasattr(dist, "log_std_param"):
+    param = dist.log_std_param
+    lo = torch.log(floor)
+  else:
+    print("[WARN] unknown distribution std layout; skipped")
+    return
+  with torch.no_grad():
+    param.clamp_(min=lo)
+
+  freeze_n = int(cfg.actor_freeze_iters)
+  state = {"n": 0, "frozen": False}
+  orig_schedule = getattr(alg, "schedule", "adaptive")
+  orig_lr = float(getattr(alg, "learning_rate", 0.0))
+  orig_update_norm = getattr(actor, "update_normalization", None)
+
+  def _freeze():
+    for p in actor.parameters():
+      p.requires_grad_(False)
+    alg.schedule = "fixed"
+    if orig_update_norm is not None:
+      actor.update_normalization = lambda *a, **k: None
+    state["frozen"] = True
+
+  def _unfreeze():
+    for p in actor.parameters():
+      p.requires_grad_(True)
+    alg.schedule = orig_schedule
+    alg.learning_rate = orig_lr
+    for g in alg.optimizer.param_groups:
+      g["lr"] = orig_lr
+    if orig_update_norm is not None:
+      actor.update_normalization = orig_update_norm
+    state["frozen"] = False
+
+  if freeze_n > 0:
+    _freeze()
+  orig_update = alg.update
+
+  def update_and_clamp(*a, **k):
+    out = orig_update(*a, **k)
+    with torch.no_grad():
+      param.clamp_(min=lo)
+    state["n"] += 1
+    if state["frozen"] and state["n"] >= freeze_n:
+      _unfreeze()
+      print(f"[INFO] actor unfrozen after {state['n']} iterations")
+    return out
+
+  alg.update = update_and_clamp
+  info = {
+    "std_floor_enabled": bool(cfg.std_floor_enabled),
+    "actor_freeze_iters": freeze_n,
+    "joint_names": names,
+    "leg_dims": leg.cpu().tolist(),
+    "std_floor": floor.cpu().tolist(),
+    "std_before": [float(v) for v in param.detach().flatten().cpu()],
+  }
+  (log_dir / "params" / "std_floor.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
+  print(
+    f"[INFO] std floor enabled: leg={int(leg.sum())} dims @0.35, others @0.20; "
+    f"actor freeze={freeze_n} iters"
+  )
+
+
 def run_train(task_id: str, cfg: TrainConfig, log_dir: Path) -> None:
   cuda_visible = os.environ.get("CUDA_VISIBLE_DEVICES", "")
   if cuda_visible == "":
@@ -293,6 +385,8 @@ def run_train(task_id: str, cfg: TrainConfig, log_dir: Path) -> None:
     _record_restore_state(log_dir, str(resume_path), runner)
     if float(getattr(cfg, "std_override", 0.0)) > 0.0:
       _apply_std_override(float(cfg.std_override), runner, log_dir)
+    if bool(getattr(cfg, "std_floor_enabled", False)) or int(getattr(cfg, "actor_freeze_iters", 0)) > 0:
+      _apply_std_floor_and_freeze(cfg, env, runner, log_dir)
 
   dump_yaml(log_dir / "params" / "env.yaml", asdict(cfg.env))
   dump_yaml(log_dir / "params" / "agent.yaml", asdict(cfg.agent))
