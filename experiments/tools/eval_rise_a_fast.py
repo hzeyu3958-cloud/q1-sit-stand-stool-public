@@ -69,18 +69,24 @@ def main(
     dt = float(env.step_dt)
     steps = int(round(float(episode_length_s) / dt))
     obs, _ = env_wrapped.reset()
+    finished = torch.zeros(n, dtype=torch.bool, device=device)
     for step in range(steps):
         with torch.no_grad():
             actions = policy(obs)
         obs, rewards, dones, extras = env_wrapped.step(actions)
+        dones = dones.bool()
+        fresh_done = dones & ~finished
+        finished = finished | dones
+        if bool(dones.any()):
+            env.reset(env_ids=torch.nonzero(dones, as_tuple=False).squeeze(-1))
         m = compute_metrics(env)
-        just = st.success & ~ever_success
+        just = st.success & ~ever_success & ~finished
         first_success = torch.where(just, torch.full_like(first_success, (step + 1) * dt), first_success)
-        ever_success = ever_success | st.success
-        max_pz = torch.maximum(max_pz, m["pelvis_z"])
-        max_support = torch.maximum(max_support, m["support_frac"])
-        min_tilt = torch.minimum(min_tilt, m["torso_tilt"])
-    final_stand = m["stand_ok"].clone()
+        ever_success = ever_success | (st.success & ~finished)
+        max_pz = torch.maximum(max_pz, torch.where(finished, torch.zeros_like(m["pelvis_z"]), m["pelvis_z"]))
+        max_support = torch.maximum(max_support, torch.where(finished, torch.zeros_like(m["support_frac"]), m["support_frac"]))
+        min_tilt = torch.minimum(min_tilt, torch.where(finished, torch.full_like(m["torso_tilt"], float("inf")), m["torso_tilt"]))
+    final_stand = m["stand_ok"].clone() & ~finished
     final_pz = m["pelvis_z"].detach().cpu().numpy()
     final_tilt = m["torso_tilt"].detach().cpu().numpy()
     success_cpu = ever_success.detach().cpu().numpy()

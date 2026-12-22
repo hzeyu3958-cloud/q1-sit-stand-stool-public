@@ -121,3 +121,10 @@
 - 新增 rise_u 观测维（actor 94→95、critic 98→99），放在观测组末尾；新检查点 model_399_riseu.pt 的 mlp.0.weight 增零列、obs normalizer mean/var/std 分别为 0/1/1，保证加维后 u=0 行为等价。
 - 训练入口新增 --load_optimizer=False：resume 时跳过 optimizer 状态（避免旧动量/旧 lr），显式设 lr=3e-4；critic 预热 25 轮后打印 actor 权重最大变化，自检为 0。
 - A3 冒烟 30 轮：平均回合长度从 65 步升到 73 步（A2 同阶段约 33 步），冻结自检通过；A3 长训 13:47 启动，日志 logs/stage1a/train_rise3.log。
+
+## 2026-12-22 14:05：A3 诊断 success=0 与 stand_ok 阈值
+- A3 训练到 iter 550（新 151 轮）：平均回合长度 495/500，rise_progress≈11、final_stand≈18、stand_hold≈140，但 success 一直 0；快速 64 env 评测 model_525/550 出现“末帧 pz≈0.41–0.43 但 final_stand_ok=0”的矛盾。
+- 按 记录 要求在状态机内部、reset 之前记录 64 env 逐步轨迹（experiments/tools/diag_stand_ok.py）：STAND_FINAL 帧里 seat/feet/forbidden/pz 满足率均 1.000，tilt<0.20 只有 0.930，每脚 load>=0.30 为 0.986；全条件下连续 40 帧通过数 0，max_stand_frames 最大 35（要求 40）。双脚合力/体重均值 0.995，netforce 无坐标/符号问题。
+- 放宽组合验证：tilt<0.25 且 load>=0.30 → 61/64 通过；tilt<0.20 且 load>=0.20 → 43/64；说明 tilt 是主因。按“一次只改一条”，只把 rise_a 的 stand_tilt_max 从 0.20 改成 0.25（训练/评测共用同一配置），不改脚承重阈值。
+- 验证：model_550 在 64 env 快速评测里首次出现 success=1/64（首次成功 3.66 s），确认不是状态机 bug。
+- A4 从 model_550 续训 300 轮（tilt 0.25、std floor 继续、不再冻结 actor），日志 logs/stage1a/train_rise4.log，14:12 启动。

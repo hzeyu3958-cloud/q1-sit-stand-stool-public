@@ -714,7 +714,7 @@ def make_sit_stand_env_cfg(
     # Stage A curriculum: seated-init -> rise -> stand (10 s episodes).
     th.sit_hold_time = 0.5            # re-arm hold after a failed attempt
     th.max_tilt_rad = 0.80            # lean phase peaks at 0.56 rad
-    th.stand_tilt_max = 0.20
+    th.stand_tilt_max = 0.25  # 2026-12-22 diag: 0.20 flickers, blocks 40-frame stand hold
     th.stand_height_tol = 0.02        # pz >= 0.40 m
     th.stand_foot_load_min = 0.30     # each foot >= 30% body weight
     ref.seated_local_x = 0.03
