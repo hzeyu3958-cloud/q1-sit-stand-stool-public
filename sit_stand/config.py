@@ -45,6 +45,8 @@ class RandomizationCfg:
   robot_yaw: tuple[float, float] = (0.0, 0.0)
   robot_xy: tuple[float, float] = (0.0, 0.0)
   seat_friction: tuple[float, float] = (0.6, 0.6)
+  seated_q_noise: float = 0.0
+  seated_qd_noise: float = 0.0
 
 
 def randomization_for_stage(stage: str) -> RandomizationCfg:
@@ -57,6 +59,18 @@ def randomization_for_stage(stage: str) -> RandomizationCfg:
       robot_yaw=(-0.02, 0.02),    # robot initial facing yaw (rad)
       robot_xy=(-0.005, 0.005),   # robot initial xy offset (m)
       seat_friction=(0.5, 0.7),   # per-episode, per-env seat friction
+    )
+  if stage == "rise_a":
+    # Stage A: start in the seated pose with small perturbations.
+    return RandomizationCfg(
+      stool_dx=(-0.004, 0.004),
+      stool_dy=(-0.004, 0.004),
+      stool_z=(-0.003, 0.003),
+      robot_yaw=(-0.05, 0.05),
+      robot_xy=(-0.01, 0.01),
+      seat_friction=(0.5, 0.8),
+      seated_q_noise=0.03,
+      seated_qd_noise=0.15,
     )
   return RandomizationCfg()
 
@@ -81,6 +95,9 @@ class ThresholdsCfg:
   upright_std: float = 0.25
   support_frac_min: float = 0.20
   """Effective weight bearing threshold: upward seat support force / robot weight."""
+  stand_foot_load_min: float = 0.0
+  """Per-foot upward force fraction of body weight required in stand_ok
+  (0 = off; rise_a uses 0.30)."""
   fist_support_min_n: float = 0.25
   """Trial only (fist assist): minimum upward wrist force counted as real
   support on the seat top surface. Side/lateral wrist contact has ~0 upward
@@ -105,6 +122,10 @@ class ReferenceCfg:
   seated_ankle_pitch: float = -0.2520  # -14.4 deg (seat_height 0.21 m)
   arm_forward_rad: float = 0.0
   """Both shoulder_pitch targets; negative swings wrists forward (avoid stool)."""
+  ik_rise_path: bool = False
+  """Use the 3-phase planted-feet IK rise table (IK_RISE_PATH): lean
+  forward while seated, lift off after the CoM crosses the heels, then
+  extend. Off by default so historical runs are unchanged."""
   ik_down_path: bool = False
   """Use the planted-feet IK descent table (``reference.IK_DOWN_PATH``) instead
   of the single smoothstep home->seated interpolation. The table keeps both
@@ -409,6 +430,8 @@ class RewardWeightsCfg:
   rise_progress: float = 2.0
   final_stand: float = 2.0
   success: float = 3.0
+  stand_hold: float = 0.0
+  """Dense reward per step in a stable stand (STAND_FINAL + stand_ok)."""
   backward_pitch_angvel: float = 0.0
   """Experimental (trial B): weight on backward torso pitch rate before first support."""
   joint_vel_l2: float = -4e-5
@@ -457,6 +480,23 @@ def weights_for_stage(stage: str) -> RewardWeightsCfg:
     w.rise_progress = 0.0
     w.final_stand = 0.0
     w.success = 0.0
+  if stage == "rise_a":
+    # Stage A: seated-init -> rise -> stand only (10 s episodes).
+    w.seat_support = 0.0
+    w.sit_progress = 0.0
+    w.long_sit_progress = 0.0
+    w.ref_tracking = 2.0
+    w.upright = 0.3
+    w.feet_both = 0.1
+    w.rise_prep = 3.0
+    w.rise_progress = 8.0
+    w.final_stand = 8.0
+    w.stand_hold = 5.0
+    w.success = 200.0
+    w.joint_soft_margin = -5.0
+    w.leg_seat_clearance = -1.5
+    w.wrist_seat_clearance = -1.0
+    w.action_rate_l2 = -0.02
   return w
 
 
@@ -561,9 +601,19 @@ class SitStandEnvCfg(ManagerBasedRlEnvCfg):
   waist keeps the default 0.25 (from-scratch plan: arms 0.1-0.15 for tighter
   reference tracking / smaller soft-limit-crossing exploration, waist keeps
   its balance authority). 0 = off."""
+  rise_locked: bool = False
+  """Stage A (rise_a): once PHASE_RISE starts, never return to PHASE_SIT;
+  sitting back down terminates the episode (rise_attempt_failed)."""
+  upright_track_ref: bool = False
+  """If True, the upright reward tracks the reference pitch instead of
+  always preferring vertical (rise_a)."""
+  ref_tracking_post_success_scale: float = 1.0
+  """Multiplier on ref_tracking after success (rise_a: 0.25 -> weight 0.5)."""
+  seated_snapshot_file: str = ""
+  """Optional npz of real seated snapshots (model_399) used by the rise_a reset."""
 
 
-VALID_STAGES = ("sit", "rise15", "full", "randomized")
+VALID_STAGES = ("sit", "rise15", "rise_a", "full", "randomized")
 
 CONTROL_DT = 0.02  # decimation 10 * physics dt 0.002
 
@@ -653,13 +703,29 @@ def make_sit_stand_env_cfg(
   stool = StoolCfg()
   mods = ModParamsCfg()
   th = ThresholdsCfg()
+  ref = ReferenceCfg()
   if stage == "rise15":
     # Sit -> hold 15 s -> stand up.  The state machine reads sit_hold_time from
     # env.cfg.thresholds at runtime; set it here too because the training entry
     # constructs the env cfg directly with the CLI stage (apply_stage_defaults
     # is only called when the stage string is overridden later, e.g. in eval).
     th.sit_hold_time = 15.0
-  ref = ReferenceCfg()
+  elif stage == "rise_a":
+    # Stage A curriculum: seated-init -> rise -> stand (10 s episodes).
+    th.sit_hold_time = 0.5            # re-arm hold after a failed attempt
+    th.max_tilt_rad = 0.80            # lean phase peaks at 0.56 rad
+    th.stand_tilt_max = 0.20
+    th.stand_height_tol = 0.02        # pz >= 0.40 m
+    th.stand_foot_load_min = 0.30     # each foot >= 30% body weight
+    ref.seated_local_x = 0.03
+    ref.seated_pelvis_z = 0.2387
+    ref.seated_hip_pitch = -1.6150
+    ref.seated_knee = 1.7470
+    ref.seated_ankle_pitch = -0.2520
+    ref.arm_forward_rad = -0.30
+    ref.ik_down_path = True
+    ref.ik_rise_path = True
+    ref.rise_time_s = 2.2
   elbow_cap = ElbowCapCfg()
   ankle_cap = AnkleCapCfg()
   balance_tracking = BalanceTrackingCfg()
@@ -872,6 +938,12 @@ def make_sit_stand_env_cfg(
         "robot_xy": rand.robot_xy,
         "filter_initial_contacts": True,
         "max_resample": 8,
+        "init_seated": stage == "rise_a",
+        "seated_q_noise": rand.seated_q_noise,
+        "seated_qd_noise": rand.seated_qd_noise,
+        "seated_snapshot_file": (
+          "logs/stage1a/seated_snapshots_m399.npz" if stage == "rise_a" else ""
+        ),
       },
     ),
     # Compatibility no-op: the phase machine is advanced lazily and exactly
@@ -927,7 +999,7 @@ def make_sit_stand_env_cfg(
     "upright_torso": RewardTermCfg(
       func=smdp.upright_torso,
       weight=w.upright,
-      params={"std": th.upright_std},
+      params={"std": th.upright_std, "track_ref": stage == "rise_a"},
     ),
     "both_feet": RewardTermCfg(
       func=smdp.both_feet_grounded, weight=w.feet_both, params={}
@@ -990,6 +1062,7 @@ def make_sit_stand_env_cfg(
       params={"hold_frames": hold_stand_frames},
     ),
     "success": RewardTermCfg(func=smdp.success_once, weight=w.success, params={}),
+    "stand_hold": RewardTermCfg(func=smdp.stand_hold_reward, weight=w.stand_hold, params={}),
     "backward_pitch_angvel": RewardTermCfg(
       func=smdp.backward_pitch_angvel_penalty,
       weight=w.backward_pitch_angvel,
@@ -1184,9 +1257,10 @@ def make_sit_stand_env_cfg(
       func=smdp.lean_back_warning,
       params={"pitch_min": 0.10, "rate_max": -0.05, "enabled": False},
     ),
+    "rise_attempt_failed": TerminationTermCfg(func=smdp.rise_attempt_failed, params={}),
   }
 
-  episode_length_s = 30.0 if play else 15.0
+  episode_length_s = 10.0 if stage == "rise_a" else (30.0 if play else 15.0)
 
   return SitStandEnvCfg(
     decimation=10,  # 0.02 s control period at 0.002 s physics step (50 Hz)
@@ -1207,6 +1281,10 @@ def make_sit_stand_env_cfg(
     foot_drift=foot_drift,
     wrist_clearance=wrist_clearance,
     leg_clearance=leg_clearance,
+    rise_locked=(stage == "rise_a"),
+    upright_track_ref=(stage == "rise_a"),
+    ref_tracking_post_success_scale=(0.25 if stage == "rise_a" else 1.0),
+    obs_extras=(stage == "rise_a"),
     stool=stool,
     mods=mods,
     rand=rand,
@@ -1308,6 +1386,7 @@ _WEIGHT_FIELD_BY_TERM = {
   "rise_progress": "rise_progress",
   "final_stand": "final_stand",
   "success": "success",
+  "stand_hold": "stand_hold",
   "backward_pitch_angvel": "backward_pitch_angvel",
   "foot_unload": "foot_unload",
   "seat_load_band": "seat_load_band",
@@ -1346,6 +1425,10 @@ def sync_reward_weights(cfg: SitStandEnvCfg) -> SitStandEnvCfg:
   if "seat_support" in cfg.rewards:
     cfg.rewards["seat_support"].params["require_sit_ok"] = bool(
       cfg.support_reward_require_sit_ok
+    )
+  if "upright_torso" in cfg.rewards:
+    cfg.rewards["upright_torso"].params["track_ref"] = bool(
+      getattr(cfg, "upright_track_ref", False)
     )
   if "backward_pitch_angvel" in cfg.rewards:
     cfg.rewards["backward_pitch_angvel"].params["active_until_sit_achieved"] = bool(
@@ -1595,6 +1678,8 @@ def sync_randomization(cfg: SitStandEnvCfg) -> SitStandEnvCfg:
     robot_yaw=_rng(cfg.init_yaw_range, base.robot_yaw),
     robot_xy=_rng(cfg.init_xy_range, base.robot_xy),
     seat_friction=base.seat_friction,
+    seated_q_noise=base.seated_q_noise,
+    seated_qd_noise=base.seated_qd_noise,
   )
   reset = cfg.events.get("reset_sit_stand")
   if reset is not None:
@@ -1604,6 +1689,13 @@ def sync_randomization(cfg: SitStandEnvCfg) -> SitStandEnvCfg:
       stool_z=cfg.rand.stool_z,
       robot_yaw=cfg.rand.robot_yaw,
       robot_xy=cfg.rand.robot_xy,
+      init_seated=(cfg.stage == "rise_a"),
+      seated_q_noise=cfg.rand.seated_q_noise,
+      seated_qd_noise=cfg.rand.seated_qd_noise,
+      seated_snapshot_file=(
+        getattr(cfg, "seated_snapshot_file", "")
+        or ("logs/stage1a/seated_snapshots_m399.npz" if cfg.stage == "rise_a" else "")
+      ),
     )
   friction = cfg.events.get("seat_friction")
   if friction is not None:
@@ -1631,6 +1723,10 @@ def apply_stage_defaults(cfg: SitStandEnvCfg, stage: str) -> SitStandEnvCfg:
   cfg.rand = randomization_for_stage(stage)
   cfg.reward_weights = weights_for_stage(stage)
   cfg.support_reward_require_sit_ok = stage == "sit"
+  cfg.rise_locked = stage == "rise_a"
+  cfg.upright_track_ref = stage == "rise_a"
+  cfg.ref_tracking_post_success_scale = 0.25 if stage == "rise_a" else 1.0
+  cfg.obs_extras = bool(getattr(cfg, "obs_extras", False)) or stage == "rise_a"
   if stage == "rise15":
     # Sit -> hold 15 s -> stand up -> hold stand.  The state machine / reference
     # read thresholds from env.cfg at runtime; the sit_progress reward and the
@@ -1657,6 +1753,13 @@ def apply_stage_defaults(cfg: SitStandEnvCfg, stage: str) -> SitStandEnvCfg:
       stool_z=cfg.rand.stool_z,
       robot_yaw=cfg.rand.robot_yaw,
       robot_xy=cfg.rand.robot_xy,
+      init_seated=(cfg.stage == "rise_a"),
+      seated_q_noise=cfg.rand.seated_q_noise,
+      seated_qd_noise=cfg.rand.seated_qd_noise,
+      seated_snapshot_file=(
+        getattr(cfg, "seated_snapshot_file", "")
+        or ("logs/stage1a/seated_snapshots_m399.npz" if cfg.stage == "rise_a" else "")
+      ),
     )
   friction = cfg.events.get("seat_friction")
   if friction is not None:

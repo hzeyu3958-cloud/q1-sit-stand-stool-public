@@ -129,18 +129,41 @@ def ref_tracking(
     tracking = tracking * (
       1.0 - float(landing_max_suppress) * gate * (1.0 - landing_quality)
     )
+  cfg = getattr(env, "cfg", None)
+  if cfg is not None and bool(getattr(cfg, "rise_locked", False)):
+    st = get_state(env)
+    # Stuck on the seat after the reference has started to rise: no tracking reward.
+    stuck = (st.phase == PHASE_SIT) & st.sit_achieved & (st.rise_progress > 0.5)
+    tracking = torch.where(stuck, torch.zeros_like(tracking), tracking)
+    post = float(getattr(cfg, "ref_tracking_post_success_scale", 1.0))
+    if post != 1.0:
+      tracking = torch.where(st.success, tracking * post, tracking)
   return tracking
 
 
-def upright_torso(env, std: float = 0.25) -> torch.Tensor:
-  """Reward torso being upright (exp of tilt^2)."""
+def upright_torso(env, std: float = 0.25, track_ref: bool = False) -> torch.Tensor:
+  """Reward torso being upright (or following the reference pitch if track_ref)."""
   m = compute_metrics(env)
+  if track_ref:
+    st = get_state(env)
+    val = torch.exp(-(((m["torso_pitch_signed"] - st.ref_pitch) / std) ** 2))
+    cfg = getattr(env, "cfg", None)
+    if cfg is not None and bool(getattr(cfg, "rise_locked", False)):
+      stuck = (st.phase == PHASE_SIT) & st.sit_achieved & (st.rise_progress > 0.5)
+      val = torch.where(stuck, torch.zeros_like(val), val)
+    return val
   return torch.exp(-((m["torso_tilt"] / std) ** 2))
 
 
 def both_feet_grounded(env) -> torch.Tensor:
   m = compute_metrics(env)
-  return m["both_feet"].float()
+  val = m["both_feet"].float()
+  cfg = getattr(env, "cfg", None)
+  if cfg is not None and bool(getattr(cfg, "rise_locked", False)):
+    st = get_state(env)
+    stuck = (st.phase == PHASE_SIT) & st.sit_achieved & (st.rise_progress > 0.5)
+    val = torch.where(stuck, torch.zeros_like(val), val)
+  return val
 
 
 def seat_support_reward(
@@ -293,7 +316,7 @@ def long_sit_progress_reward(
 
 
 def rise_prep_reward(env) -> torch.Tensor:
-  """After sit_achieved: guide hip forward / foot loading / seat unload (0..1)."""
+  """After sit_achieved: reward actual forward lean (not elapsed time)."""
   m = compute_metrics(env)
   st = get_state(env)
   active = (
@@ -302,16 +325,28 @@ def rise_prep_reward(env) -> torch.Tensor:
     & m["both_feet"]
     & ~m["forbidden_torso_contact"]
     & ~m["forbidden_leg_contact"]
+    & (st.rise_progress <= 0.5)
   )
-  return active.float() * st.rise_progress
+  prep = torch.clamp(m["torso_pitch_signed"] / 0.35, 0.0, 1.0)
+  return active.float() * prep
 
 
 def rise_progress_reward(env) -> torch.Tensor:
-  """After leaving the seat in RISE: rising progress 0..1."""
+  """After leaving the seat in RISE: reward only NEW height highs (0..1)."""
   m = compute_metrics(env)
   st = get_state(env)
-  active = (st.phase == PHASE_RISE) & ~m["seat_contact"] & m["both_feet"]
-  return active.float() * st.rise_progress
+  cfg = getattr(env, "cfg", None)
+  ref = getattr(cfg, "reference", None)
+  th = getattr(cfg, "thresholds", None)
+  low = float(getattr(ref, "seated_pelvis_z", 0.2387))
+  high = float(getattr(th, "stand_height", 0.42))
+  phi = torch.clamp((m["pelvis_z"] - low) / max(high - low, 1e-3), 0.0, 1.0)
+  active = (st.phase == PHASE_RISE) & ~m["seat_contact"] & m["both_feet"] & st.sit_achieved
+  prev = st.rise_phi_max
+  made = active & (phi > prev + 1e-4)
+  reward = made.float() * phi
+  st.rise_phi_max = torch.where(made, phi, prev)
+  return reward
 
 
 def final_stand_reward(env, hold_frames: int) -> torch.Tensor:
@@ -321,6 +356,14 @@ def final_stand_reward(env, hold_frames: int) -> torch.Tensor:
   active = (st.phase == PHASE_STAND_FINAL) & m["stand_ok"]
   progress = torch.clamp(st.stand_frames.float() / max(hold_frames, 1), 0.0, 1.0)
   return active.float() * progress
+
+
+def stand_hold_reward(env) -> torch.Tensor:
+  """Dense +1 per step while in a stable stand (STAND_FINAL + stand_ok)."""
+  m = compute_metrics(env)
+  st = get_state(env)
+  active = m["stand_ok"] & (st.phase == PHASE_STAND_FINAL)
+  return active.float()
 
 
 def success_once(env) -> torch.Tensor:

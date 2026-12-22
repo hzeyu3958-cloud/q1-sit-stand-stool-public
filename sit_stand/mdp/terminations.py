@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import torch
 
-from sit_stand.mdp.state import compute_metrics
+from sit_stand.mdp.state import PHASE_RISE, PHASE_SIT, compute_metrics, get_state
 
 
 def tilt_exceeded(env, max_tilt_rad: float) -> torch.Tensor:
@@ -75,3 +75,16 @@ def seat_penetration_exceeded(env, max_penetration: float) -> torch.Tensor:
   """Terminate when seat penetration depth exceeds threshold."""
   m = compute_metrics(env)
   return m["seat_penetration"] > max_penetration
+
+
+def rise_attempt_failed(env) -> torch.Tensor:
+  """Stage A (rise_locked): never left the seat within 3 s, or fell back onto it."""
+  cfg = getattr(env, "cfg", None)
+  m = compute_metrics(env)
+  if cfg is None or not bool(getattr(cfg, "rise_locked", False)):
+    return torch.zeros_like(m["seat_contact"], dtype=torch.bool)
+  st = get_state(env)
+  dt = float(env.step_dt)
+  never_left = (st.phase == PHASE_SIT) & st.sit_achieved & (st.rise_frames.float() * dt >= 3.0)
+  reseated = (st.phase == PHASE_RISE) & (st.rise_seat_frames >= 3)
+  return never_left | reseated

@@ -33,7 +33,12 @@ import torch
 
 from mjlab.utils.lab_api.math import quat_apply_inverse
 
-from sit_stand.reference import ik_down_path_interp, seated_joint_targets, smoothstep
+from sit_stand.reference import (
+  ik_down_path_interp,
+  ik_rise_path_interp,
+  seated_joint_targets,
+  smoothstep,
+)
 
 PHASE_STAND_INIT = 0
 PHASE_SQUAT = 1
@@ -88,6 +93,11 @@ class SitStandState:
   long_sit_60s_time: torch.Tensor   # [B] float seconds of first 60 s run, -1 if never
   # ---- slow torso-pitch EMA (obs feature ``pitch_ema_trend``; obs_extras) --
   pitch_ema: torch.Tensor           # [B] float EMA of torso_pitch_signed (rad)
+  # ---- rise_a (2026-12-22) ----------------------------------------------
+  ref_pitch: torch.Tensor           # [B] reference pelvis/torso pitch (forward +)
+  rise_phi_max: torch.Tensor        # [B] highest rise height fraction reached
+  rise_seat_frames: torch.Tensor    # [B] long consecutive frames on seat in RISE
+  unload_frames: torch.Tensor       # [B] long consecutive frames unloading while seated
 
 
 def _cfg_parts(env):
@@ -155,6 +165,10 @@ def get_state(env) -> SitStandState:
     long_sit_15s_time=torch.full((b,), -1.0, dtype=torch.float32, device=dev),
     long_sit_60s_time=torch.full((b,), -1.0, dtype=torch.float32, device=dev),
     pitch_ema=z(),
+    ref_pitch=z(),
+    rise_phi_max=z(),
+    rise_seat_frames=l(),
+    unload_frames=l(),
   )
   env.sit_stand_state = st
   return st
@@ -166,6 +180,7 @@ def reset_state(
   stool_pos: torch.Tensor,
   seat_top_z: torch.Tensor,
   stand_pelvis_world: torch.Tensor,
+  init_seated: bool = False,
 ) -> None:
   """Reset all per-env state. ``stand_pelvis_world`` is the initial pelvis [x,y,z]."""
   st = get_state(env)
@@ -194,6 +209,10 @@ def reset_state(
   st.long_sit_60s_time[env_ids] = -1.0
   st.seat_contact_time[env_ids] = 0.0
   st.pitch_ema[env_ids] = 0.0
+  st.ref_pitch[env_ids] = 0.0
+  st.rise_phi_max[env_ids] = 0.0
+  st.rise_seat_frames[env_ids] = 0
+  st.unload_frames[env_ids] = 0
   st.ever_seat_contact[env_ids] = False
   st.ever_support_ok[env_ids] = False
   st.left_seat[env_ids] = False
@@ -220,6 +239,21 @@ def reset_state(
   st.down_progress[env_ids] = 0.0
   st.rise_progress[env_ids] = 0.0
   st.last_update_step[env_ids] = int(getattr(env, "common_step_counter", 0))
+
+  if init_seated:
+    # Stage A (rise_a): start from the planted-feet seated pose, already
+    # held long enough that the rise is allowed from the first control step.
+    hold_frames = int(round(float(th.sit_hold_time) / 0.02))
+    st.phase[env_ids] = PHASE_SIT
+    st.phase_time[env_ids] = 0.0
+    st.phase_frames[env_ids] = 0
+    st.sit_frames[env_ids] = hold_frames
+    st.sit_achieved[env_ids] = True
+    st.ref_joint_pos[env_ids] = seated
+    st.ref_pelvis_local[env_ids] = seat_local
+    st.down_progress[env_ids] = 1.0
+    st.rise_frames[env_ids] = 0
+    st.rise_progress[env_ids] = 0.0
 
   # Invalidate the per-step metrics cache: the environments were just reset,
   # so metrics computed earlier in this control step are stale.
@@ -510,6 +544,10 @@ def _raw_metrics(env) -> dict[str, torch.Tensor]:
     & ~forbidden_torso
     & ~forbidden_leg
   )
+  _sfmin = float(getattr(th, "stand_foot_load_min", 0.0))
+  if _sfmin > 0.0:
+    _rw = robot_weight(env)
+    stand_ok = stand_ok & (left_foot_force >= _sfmin * _rw) & (right_foot_force >= _sfmin * _rw)
 
   # Reference error in the stool frame (stool yaw = 0).
   pelvis_local = torch.stack(
@@ -725,7 +763,16 @@ def _step_phase_machine(env, ids: torch.Tensor) -> None:
   newly_sit = act & in_sit & (st.sit_frames >= hold_sit) & ~st.sit_achieved
   st.sit_achieved = st.sit_achieved | newly_sit
 
-  lost = act & in_sit & ~seat
+  _rise_locked_phase = bool(getattr(getattr(env, "cfg", None), "rise_locked", False))
+  if _rise_locked_phase:
+    # Stage A: unload detected by seat support force (raw contact flickers on reset)
+    _unl = in_sit & st.sit_achieved & (m["support_frac"] < 0.05) & (m["pelvis_z"] > 0.27)
+    st.unload_frames = torch.where(
+      act, torch.where(_unl, st.unload_frames + 1, zeros_l), st.unload_frames
+    )
+    lost = act & in_sit & ((~seat & ~st.sit_achieved) | (st.unload_frames >= 5))
+  else:
+    lost = act & in_sit & ~seat
   ready = lost & st.sit_achieved
   not_ready = lost & ~st.sit_achieved
   _enter(ready, PHASE_RISE)
@@ -736,7 +783,25 @@ def _step_phase_machine(env, ids: torch.Tensor) -> None:
   # 3 RISE : regain contact -> back to SIT (must re-hold 1 s);
   #          stood up stably -> STAND_FINAL
   in_rise = phase == PHASE_RISE
-  regain = act & in_rise & seat
+  if _rise_locked_phase:
+    # Stage A: reseat = support force on seat > 15% body weight for 3 frames
+    st.rise_seat_frames = torch.where(
+      act,
+      torch.where(
+        in_rise & (m["support_frac"] > 0.15) & (m["pelvis_z"] < 0.29),
+        st.rise_seat_frames + 1,
+        zeros_l,
+      ),
+      st.rise_seat_frames,
+    )
+    regain = torch.zeros_like(seat)
+  else:
+    st.rise_seat_frames = torch.where(
+      act,
+      torch.where(in_rise & seat, st.rise_seat_frames + 1, zeros_l),
+      st.rise_seat_frames,
+    )
+    regain = act & in_rise & seat
   _enter(regain, PHASE_SIT)
   st.sit_frames = torch.where(regain, zeros_l, st.sit_frames)
   st.sit_achieved = torch.where(regain, torch.zeros_like(st.sit_achieved), st.sit_achieved)
@@ -841,7 +906,27 @@ def _step_phase_machine(env, ids: torch.Tensor) -> None:
       ref_down = torch.where(st.sit_achieved.unsqueeze(-1), st.seat_local, ref_down)
   rise_j = st.seated_joint_pos + s_rise.unsqueeze(-1) * (st.home_joint_pos - st.seated_joint_pos)
   ref_up = st.seat_local + s_rise.unsqueeze(-1) * (st.stand_local - st.seat_local)
-  if bool(getattr(ref, "ik_down_path", False)):
+  rise_pitch = torch.zeros_like(u_rise)
+  if bool(getattr(ref, "ik_rise_path", False)):
+    # 3-phase planted-feet rise reference: lean forward while seated ->
+    # lift off -> extend knees; feet flat on the floor, CoM crosses the
+    # heels before lift-off (2026-12-22).
+    _rpx, _rpz, _rhip, _rknee, _rank, _rarm, _rpitch = ik_rise_path_interp(
+      u_rise, device=st.ref_joint_pos.device
+    )
+    rise_j = rise_j.clone()
+    for _side in ("left", "right"):
+      rise_j[:, _joint_index(env, f"{_side}_hip_pitch_joint")] = _rhip
+      rise_j[:, _joint_index(env, f"{_side}_knee_joint")] = _rknee
+      rise_j[:, _joint_index(env, f"{_side}_ankle_pitch_joint")] = _rank
+      rise_j[:, _joint_index(env, f"{_side}_shoulder_pitch_joint")] = _rarm
+    _ul = st.stand_local.clone()
+    _ul[:, 0] = st.stand_local[:, 0] + (_rpx - 0.22)
+    _ul[:, 1] = st.stand_local[:, 1]
+    _ul[:, 2] = st.stand_local[:, 2] + (_rpz - 0.42)
+    ref_up = _ul
+    rise_pitch = _rpitch
+  elif bool(getattr(ref, "ik_down_path", False)):
     # Sit-to-stand along the reversed IK table: the same planted-feet pose
     # sequence as the descent, traversed backwards (seat -> squat forward ->
     # stand). The plain smoothstep blend pushes the feet up to 3.9 cm into the
@@ -862,6 +947,8 @@ def _step_phase_machine(env, ids: torch.Tensor) -> None:
   st.ref_joint_pos = torch.where(act.unsqueeze(-1), ref_j, st.ref_joint_pos)
   ref_local = torch.where(use_rise.unsqueeze(-1), ref_up, ref_down)
   st.ref_pelvis_local = torch.where(act.unsqueeze(-1), ref_local, st.ref_pelvis_local)
+  ref_pitch_now = torch.where(use_rise, rise_pitch, torch.zeros_like(rise_pitch))
+  st.ref_pitch = torch.where(act, ref_pitch_now, st.ref_pitch)
   st.down_progress = torch.where(act, s_down, st.down_progress)
   st.rise_progress = torch.where(act, s_rise, st.rise_progress)
 
@@ -1039,6 +1126,147 @@ def reset_reset_stats(env) -> None:
   }
 
 
+def _get_seated_snapshots(env, path: str):
+  """Lazily load the seated state snapshot npz (Stage A reset)."""
+  if not path:
+    return None
+  import os
+
+  import numpy as np
+
+  if not os.path.isabs(path):
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), path)
+  cache = getattr(env, "_ss_snap_cache", None)
+  if cache is not None and cache[0] == path:
+    return cache[1]
+  if not os.path.exists(path):
+    print(f"[WARN] seated snapshot file not found: {path}; falling back to IK seated pose")
+    env._ss_snap_cache = (path, None)
+    return None
+  d = np.load(path)
+  snap = {k: torch.from_numpy(np.asarray(d[k], dtype=np.float32)) for k in d.files}
+  print(f"[INFO] loaded seated snapshots: {path} n={snap['root_rel'].shape[0]}")
+  env._ss_snap_cache = (path, snap)
+  return snap
+
+
+def _write_seated_snapshot_pose(
+  env, env_ids, origins, robot, stool, dx, dy, dz, yaw, rx, ry,
+  stool_x, stool_y, stool_yaw, snap, q_noise, qd_noise,
+):
+  """Stage A reset: write a real seated snapshot (model_399) with perturbations."""
+  dev = env.device
+  n = len(env_ids)
+  names = list(robot.joint_names)
+  qstd = torch.full((len(names),), float(q_noise), device=dev)
+  qstd = torch.where(
+    torch.tensor([("shoulder" in nm or "elbow" in nm) for nm in names], device=dev),
+    torch.full((len(names),), max(float(q_noise), 0.05), device=dev),
+    qstd,
+  )
+
+  root = torch.zeros((n, 13), device=dev)
+  base_root = snap["root_rel"]
+  root[:, 0] = origins[:, 0] + base_root[:, 0] + rx
+  root[:, 1] = origins[:, 1] + base_root[:, 1] + ry
+  root[:, 2] = base_root[:, 2]
+
+  # yaw perturbation applied on top of the snapshot orientation (world z)
+  q0 = snap["quat"]
+  hw = torch.cos(yaw / 2.0)
+  hz = torch.sin(yaw / 2.0)
+  w, x, y, z = q0.unbind(-1)
+  nw = hw * w - hz * z
+  nx = hw * x - hz * y
+  ny = hw * y + hz * x
+  nz = hw * z + hz * w
+  root[:, 3] = nw
+  root[:, 4] = nx
+  root[:, 5] = ny
+  root[:, 6] = nz
+  root[:, 7:10] = snap["linvel"] + (torch.rand((n, 3), device=dev) * 2.0 - 1.0) * 0.05
+  root[:, 10:13] = snap["angvel"] + (torch.rand((n, 3), device=dev) * 2.0 - 1.0) * 0.10
+  robot.write_root_state_to_sim(root, env_ids=env_ids)
+
+  qn = (torch.rand((n, len(names)), device=dev) * 2.0 - 1.0) * qstd.unsqueeze(0)
+  q = snap["qpos"] + qn
+  qd = snap["qvel"] + (torch.rand((n, len(names)), device=dev) * 2.0 - 1.0) * float(qd_noise)
+  robot.write_joint_state_to_sim(q, qd, env_ids=env_ids)
+
+  stool_pos = torch.zeros((n, 3), device=dev)
+  stool_pos[:, 0] = origins[:, 0] + float(stool_x) + dx
+  stool_pos[:, 1] = origins[:, 1] + float(stool_y) + dy
+  stool_pos[:, 2] = dz
+  mocap = torch.zeros((n, 7), device=dev)
+  mocap[:, 0:3] = stool_pos
+  yaw_t = float(stool_yaw)
+  mocap[:, 3] = math.cos(yaw_t / 2.0)
+  mocap[:, 6] = math.sin(yaw_t / 2.0)
+  stool.write_mocap_pose_to_sim(mocap, env_ids=env_ids)
+
+
+def _write_seated_pose(
+  env,
+  env_ids,
+  origins,
+  robot,
+  stool,
+  dx,
+  dy,
+  dz,
+  yaw,
+  rx,
+  ry,
+  stool_x,
+  stool_y,
+  stool_yaw,
+  seat_height,
+  q_noise,
+  qd_noise,
+):
+  """Stage A reset: write the robot into the planted-feet seated pose on the stool."""
+  dev = env.device
+  n = len(env_ids)
+  cfg = getattr(env, "cfg", None)
+  ref = getattr(cfg, "reference", None)
+  if ref is None:
+    from sit_stand.config import ReferenceCfg
+
+    ref = ReferenceCfg()
+  sx = float(getattr(ref, "seated_local_x", 0.03))
+  sz = float(getattr(ref, "seated_pelvis_z", 0.2387))
+
+  stool_pos = torch.zeros((n, 3), device=dev)
+  stool_pos[:, 0] = origins[:, 0] + stool_x + dx
+  stool_pos[:, 1] = origins[:, 1] + stool_y + dy
+  stool_pos[:, 2] = dz
+
+  root = torch.zeros((n, 13), device=dev)
+  root[:, 0] = stool_pos[:, 0] + sx + rx
+  root[:, 1] = stool_pos[:, 1] + ry
+  root[:, 2] = sz + dz
+  root[:, 3] = torch.cos(yaw / 2.0)
+  root[:, 6] = torch.sin(yaw / 2.0)
+  robot.write_root_state_to_sim(root, env_ids=env_ids)
+
+  q = seated_joint_targets(robot, ref)[env_ids].clone()
+  qn = float(q_noise)
+  if qn > 0.0:
+    q = q + (torch.rand_like(q) * 2.0 - 1.0) * qn
+  qd = torch.zeros_like(q)
+  qdn = float(qd_noise)
+  if qdn > 0.0:
+    qd = (torch.rand_like(q) * 2.0 - 1.0) * qdn
+  robot.write_joint_state_to_sim(q, qd, env_ids=env_ids)
+
+  mocap = torch.zeros((n, 7), device=dev)
+  mocap[:, 0:3] = stool_pos
+  yaw_t = float(stool_yaw)
+  mocap[:, 3] = math.cos(yaw_t / 2.0)
+  mocap[:, 6] = math.sin(yaw_t / 2.0)
+  stool.write_mocap_pose_to_sim(mocap, env_ids=env_ids)
+
+
 def reset_sit_stand(
   env,
   env_ids=None,
@@ -1054,6 +1282,10 @@ def reset_sit_stand(
   robot_xy: tuple[float, float] = (0.0, 0.0),
   filter_initial_contacts: bool = True,
   max_resample: int = 8,
+  init_seated: bool = False,
+  seated_q_noise: float = 0.0,
+  seated_qd_noise: float = 0.0,
+  seated_snapshot_file: str = "",
 ) -> None:
   """Reset-event: place robot in default stand pose and stool at sampled pose.
 
@@ -1082,7 +1314,25 @@ def reset_sit_stand(
   stats = env._ss_reset_stats
   stats["envs_total"] += n
 
-  if filter_initial_contacts:
+  snap_used = None
+  if init_seated:
+    _snap = _get_seated_snapshots(env, seated_snapshot_file)
+    if _snap is not None:
+      _pick = torch.randint(0, int(_snap["root_rel"].shape[0]), (n,))
+      snap_used = {k: v[_pick].to(dev) for k, v in _snap.items()}
+      _write_seated_snapshot_pose(
+        env, env_ids, origins, robot, stool, dx, dy, dz, yaw, rx, ry,
+        stool_x, stool_y, stool_yaw, snap_used, seated_q_noise, seated_qd_noise,
+      )
+    else:
+      _write_seated_pose(
+        env, env_ids, origins, robot, stool,
+        dx, dy, dz, yaw, rx, ry,
+        stool_x, stool_y, stool_yaw, seat_height,
+        seated_q_noise, seated_qd_noise,
+      )
+    _refresh_contacts(env)
+  elif filter_initial_contacts:
     attempts = torch.zeros(n, dtype=torch.long, device=dev)
     pending = torch.ones(n, dtype=torch.bool, device=dev)
     failed = torch.zeros(n, dtype=torch.bool, device=dev)
@@ -1154,4 +1404,18 @@ def reset_sit_stand(
   except Exception:
     pass
 
-  reset_state(env, env_ids, stool_pos, seat_top_z, stand_pelvis)
+  reset_state(env, env_ids, stool_pos, seat_top_z, stand_pelvis, init_seated=init_seated)
+
+  if snap_used is not None:
+    # Restore the state-machine clocks/EMA of the real seated snapshot so the
+    # resumed policy sees the same observation distribution it was trained on.
+    st = get_state(env)
+    st.phase[env_ids] = PHASE_SIT
+    st.sit_achieved[env_ids] = True
+    st.phase_time[env_ids] = snap_used["phase_time"]
+    st.phase_frames[env_ids] = torch.clamp((snap_used["phase_time"] / 0.02).long(), 0, 1000)
+    st.sit_frames[env_ids] = snap_used["sit_frames"].long()
+    st.long_sit_frames[env_ids] = snap_used["long_sit_frames"].long()
+    st.long_sit_max_frames[env_ids] = torch.maximum(st.long_sit_max_frames[env_ids], snap_used["long_sit_frames"].long())
+    st.pitch_ema[env_ids] = snap_used["pitch_ema"]
+    st.seat_contact_time[env_ids] = snap_used["seat_contact_time"]

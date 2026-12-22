@@ -337,6 +337,10 @@ def _make_fake_env(stage: str = "full", phase: int = PHASE_STAND_INIT):
     long_sit_15s_time=torch.tensor([-1.0]),
     long_sit_60s_time=torch.tensor([-1.0]),
     pitch_ema=z(),
+    ref_pitch=z(),
+    rise_phi_max=z(),
+    rise_seat_frames=l(),
+    unload_frames=l(),
   )
   env = SimpleNamespace(
     num_envs=b,
@@ -345,7 +349,8 @@ def _make_fake_env(stage: str = "full", phase: int = PHASE_STAND_INIT):
     common_step_counter=0,
     sit_stand_state=st,
     cfg=SimpleNamespace(
-      stage=stage, thresholds=ThresholdsCfg(), reference=ReferenceCfg()
+      stage=stage, thresholds=ThresholdsCfg(), reference=ReferenceCfg(),
+      rise_locked=False, upright_track_ref=False, ref_tracking_post_success_scale=1.0,
     ),
   )
   return env

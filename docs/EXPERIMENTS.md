@@ -91,3 +91,14 @@
   - `model_748` 2 回合：坐满 15.22 s、离座，但 `stand_max=0`，末帧 pelvis_z 0.248。
 - 结论：消除膝-凳碰撞后，“离座一下又坐回去”的局部最优仍在；同一布局满序列续训 400 轮无法找到站起轨迹。下一步优先“坐姿初态→起身”课程（10–12 s 回合，从 sit_achieved 状态 reset+扰动，先学站起并站稳，再合回 30 s 全序列）。
 
+## 2026-12-22 中午：Stage A（坐姿初态→起身）与 3 相起身参考
+
+- **记录 开训前三查（已核实）**：
+  1. 训练/评测的 `tilt_exceeded` 实际用 `max_tilt_rad=0.85`（`sit_tilt_max=0.45` 只用于 `sit_ok` 及落座 shaping，坐满后 `stop_after_achieved` 关闭），不是 0.45 卡前倾；Stage A 设 0.80。
+  2. 反向/3 相 IK 的脚底俯仰角 `fp`（脚体 x 轴倾斜）全程 <5e-14 rad；之前按 hip+knee+ankle+pitch 直接相加得到 7° 是符号/零位偏置导致的误判，脚底实际平贴。
+  3. model_399 真实坐稳状态：`pelvis_z=0.2517`, `torso_tilt=0.288`（`torso_pitch_signed` 正号=前倾），骨盆相对凳中心 x≈+0.086, y≈+0.011；参考起点 x=0.03/z=0.2387 与真实坐姿有 5.6 cm / 1.3 cm 偏差。
+- **3 相起身 IK 表**（`gen_rise_ik3.py` 生成，45 行，总时长 2.2 s）：关节空间 Pchip 连续样条（hip/knee/pitch/arm 无中间零速），ankle 用脚底俯仰 fp=0 解，骨盆 x/z 由 FK 反推使脚平贴且固定在站立 x；前倾 0–0.8 s（pitch 0→0.55，hip −1.615→−2.10），离座 0.8–1.2 s，伸膝 1.2–2.2 s。CoM−脚跟在 u≈0.27 越 0、u≈0.43(t=0.95 s) 达 3 cm，骨盆在此时 pz≈0.26；膝-凳间隙 ≥3.6 cm；软限位余量 ≥0.04；重力矩峰值占限位 13%；脚底 fp≈0、fz≈0。
+- **Stage A 阶段 `rise_a`**：10 s 回合，直接从真实坐姿快照 reset（`logs/stage1a/seated_snapshots_m399.npz`，4096 个 model_399 坐稳快照，含 qpos/qvel、根姿态/速度、凳子相对位姿、相位钟/pitch EMA/座面接触时），加腿 q±0.02/臂 q±0.05/qd±0.2/xy±1 cm/yaw±0.05/根速度小扰动；`sit_achieved=True` 从首帧允许起身。
+- **奖励/判定**：`rise_prep` 改为“实际前倾≥0.35 rad”而非时间进度（修掉坐满后原地不动白拿 3/步）；`rise_progress` 只奖励高度新高且双脚着地；新增 `stand_hold` +5/步（STAND_FINAL 且 stand_ok）、`success=200`；`ref_tracking` 在坐满后仍 2.0、成功后乘 0.25；`upright` 改为跟踪参考俯仰；起立期 `tilt_exceeded=0.80`、站定要求 pz≥0.40/tilt<0.20/每脚≥30% 体重/无座面接触。
+- **状态机锁相**：`rise_locked=True` 时离座后不回 PHASE_SIT；离座判定为 support<0.05 且 pz>0.27 连续 5 帧，回座判定 support>0.15 且 pz<0.29 连续 3 帧即 `rise_attempt_failed` 终止；3 s 未离座也终止。训练关软限位终止（课程阶段），靠 joint_soft_margin=-5 惩罚。
+- **A 轮训练中**：从 model_399 续训，3072 env×24 步、10 s 回合、lr 3e-4、std 重置到 0.35、600 轮（约 52 min），日志 `logs/stage1a/train_rise.log`。初始均值回合长度约 35 步、`tilt_exceeded` 为主要终止，待观察是否随训练增长。
