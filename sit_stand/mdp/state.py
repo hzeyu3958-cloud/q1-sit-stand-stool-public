@@ -99,6 +99,11 @@ class SitStandState:
   rise_seat_frames: torch.Tensor    # [B] long consecutive frames on seat in RISE
   unload_frames: torch.Tensor       # [B] long consecutive frames unloading while seated
   stand_anchor_xy: torch.Tensor     # [B,2] pelvis world xy at STAND_FINAL entry (hold anchor)
+  # ---- rise13 wait-gate (2026-12-23) ------------------------------------
+  go: torch.Tensor                  # [B] bool release signal (ref clock starts at go)
+  go_frames: torch.Tensor           # [B] long release time in control frames
+  snap_seated_joint_pos: torch.Tensor  # [B,nJ] env's own seated pose (wait ref anchor)
+  snap_seat_local: torch.Tensor        # [B,3] env's own seated pelvis local
 
 
 def _cfg_parts(env):
@@ -171,6 +176,10 @@ def get_state(env) -> SitStandState:
     rise_seat_frames=l(),
     unload_frames=l(),
     stand_anchor_xy=torch.zeros(b, 2, dtype=torch.float32, device=dev),
+    go=torch.ones(b, dtype=torch.bool, device=dev),
+    go_frames=torch.zeros(b, dtype=torch.long, device=dev),
+    snap_seated_joint_pos=seated_init.clone(),
+    snap_seat_local=torch.zeros(b, 3, dtype=torch.float32, device=dev),
   )
   env.sit_stand_state = st
   return st
@@ -183,6 +192,10 @@ def reset_state(
   seat_top_z: torch.Tensor,
   stand_pelvis_world: torch.Tensor,
   init_seated: bool = False,
+  preset_sit_hold: bool = True,
+  stand_snapshot_ids=None,
+  stand_snapshot_pelvis=None,
+  stand_snapshot_stool_pos=None,
 ) -> None:
   """Reset all per-env state. ``stand_pelvis_world`` is the initial pelvis [x,y,z]."""
   st = get_state(env)
@@ -216,6 +229,8 @@ def reset_state(
   st.rise_seat_frames[env_ids] = 0
   st.unload_frames[env_ids] = 0
   st.stand_anchor_xy[env_ids] = 0.0
+  st.go_frames[env_ids] = 0
+  st.go[env_ids] = True
   st.ever_seat_contact[env_ids] = False
   st.ever_support_ok[env_ids] = False
   st.left_seat[env_ids] = False
@@ -232,6 +247,10 @@ def reset_state(
   seat_local[:, 1] = 0.0
   seat_local[:, 2] = ref.seated_pelvis_z
   st.seat_local[env_ids] = seat_local
+  # rise13: default wait-ref anchor = the analytic seated pose (analytic
+  # spawns sit exactly there). Snapshot spawns overwrite it below.
+  st.snap_seated_joint_pos[env_ids] = st.seated_joint_pos[env_ids]
+  st.snap_seat_local[env_ids] = seat_local
 
   home = robot.data.default_joint_pos[env_ids].clone()
   seated = seated_joint_targets(robot, ref)[env_ids]
@@ -250,13 +269,73 @@ def reset_state(
     st.phase[env_ids] = PHASE_SIT
     st.phase_time[env_ids] = 0.0
     st.phase_frames[env_ids] = 0
-    st.sit_frames[env_ids] = hold_frames
-    st.sit_achieved[env_ids] = True
+    if preset_sit_hold:
+      st.sit_frames[env_ids] = hold_frames
+      st.sit_achieved[env_ids] = True
+    # else: seated spawn but the sit hold accrues for real (acceptance mode:
+    # the rise stays gated until the robot has actually held the seat).
     st.ref_joint_pos[env_ids] = seated
+    # rise13: seated-spawn envs wait for a per-env release time before the
+    # rise reference may start. The ref clock stays frozen at the seated
+    # frame until go (phase gate); the sit counters keep their preset
+    # (saturated) values so the obs stay exactly in-distribution.
+    _wg_cfg = getattr(env, "cfg", None)
+    if bool(getattr(_wg_cfg, "wait_go_enabled", False)):
+      _fixed = float(getattr(_wg_cfg, "wait_go_fixed_s", 0.0) or 0.0)
+      _dt = float(env.step_dt)
+      if _fixed > 0.0:
+        gf = torch.full((len(env_ids),), int(round(_fixed / _dt)), dtype=torch.long, device=dev)
+      else:
+        _lo = max(1, int(round(float(_wg_cfg.wait_go_min_s) / _dt)))
+        _hi = max(_lo, int(round(float(_wg_cfg.wait_go_max_s) / _dt)))
+        gf = torch.randint(_lo, _hi + 1, (len(env_ids),), dtype=torch.long, device=dev)
+      _pre = float(getattr(_wg_cfg, "wait_go_pre_rise_frac", 0.0) or 0.0)
+      if _pre > 0.0:
+        _pm = torch.rand(len(env_ids), device=dev) < _pre
+        gf = torch.where(_pm, torch.zeros_like(gf), gf)
+      st.go_frames[env_ids] = gf
+      st.go[env_ids] = st.time_frames[env_ids] >= gf
     st.ref_pelvis_local[env_ids] = seat_local
     st.down_progress[env_ids] = 1.0
     st.rise_frames[env_ids] = 0
     st.rise_progress[env_ids] = 0.0
+
+  if stand_snapshot_ids is not None and len(stand_snapshot_ids) > 0:
+    # Mixed-slot (2026-12-22): these envs start directly from a stand-entry
+    # snapshot; jump the machine to STAND_FINAL with everything consistent.
+    ids = stand_snapshot_ids
+    st.phase[ids] = PHASE_STAND_FINAL
+    st.phase_time[ids] = 0.0
+    st.phase_frames[ids] = 0
+    st.sit_achieved[ids] = True
+    st.success[ids] = False
+    st.just_succeeded[ids] = False
+    st.down_progress[ids] = 1.0
+    st.rise_progress[ids] = 1.0
+    # Preset the rise clock to COMPLETED so s_rise=1 and the time-driven
+    # reference sits at the final stand pose (rise_time_s for rise_a).
+    try:
+      _rise_t = float(ref.rise_time_s)
+    except Exception:
+      _rise_t = 1.5
+    st.rise_frames[ids] = int(round(_rise_t / 0.02))
+    st.stand_frames[ids] = 0
+    st.long_sit_frames[ids] = 0
+    st.unload_frames[ids] = 0
+    st.pitch_ema[ids] = 0.0
+    st.ref_pitch[ids] = 0.0
+    st.seat_contact_time[ids] = 0.0
+    if stand_snapshot_pelvis is not None and stand_snapshot_stool_pos is not None:
+      _loc = stand_snapshot_pelvis.clone()
+      _loc[:, 0] = stand_snapshot_pelvis[:, 0] - stand_snapshot_stool_pos[:, 0]
+      _loc[:, 1] = stand_snapshot_pelvis[:, 1] - stand_snapshot_stool_pos[:, 1]
+      st.stand_local[ids] = _loc
+      st.ref_pelvis_local[ids] = _loc
+      st.stand_anchor_xy[ids, 0] = stand_snapshot_pelvis[:, 0]
+      st.stand_anchor_xy[ids, 1] = stand_snapshot_pelvis[:, 1]
+    st.stool_pos[ids] = (
+      stand_snapshot_stool_pos if stand_snapshot_stool_pos is not None else st.stool_pos[ids]
+    )
 
   # Invalidate the per-step metrics cache: the environments were just reset,
   # so metrics computed earlier in this control step are stale.
@@ -715,6 +794,8 @@ def _step_phase_machine(env, ids: torch.Tensor) -> None:
 
   # ---- clocks -----------------------------------------------------------
   st.time_frames[act] += 1
+  # rise13: latch the release signal (ref clock starts at go)
+  st.go = st.go | (act & (st.time_frames >= st.go_frames))
   st.phase_frames[act] += 1
   st.phase_time[act] += dt
   st.seat_contact_time[act] += dt * seat[act].float()
@@ -776,7 +857,19 @@ def _step_phase_machine(env, ids: torch.Tensor) -> None:
     lost = act & in_sit & ((~seat & ~st.sit_achieved) | (st.unload_frames >= 5))
   else:
     lost = act & in_sit & ~seat
-  ready = lost & st.sit_achieved
+  _gate_s = float(getattr(getattr(env, "cfg", None), "sit_hold_gate_s", 0.0) or 0.0)
+  if bool(getattr(getattr(env, "cfg", None), "wait_go_enabled", False)):
+    # rise13: release only when this env's go signal has fired.
+    ready = lost & st.sit_achieved & st.go
+  elif _gate_s > 0.0:
+    # Acceptance mode: the rise stays gated until the robot has really held
+    # the seat for _gate_s seconds (independent long_sit counter). The obs
+    # remain exactly as in training (sit_frames preset saturated).
+    ready = lost & st.sit_achieved & (
+      st.time_frames >= int(round(_gate_s / 0.02))
+    )
+  else:
+    ready = lost & st.sit_achieved
   not_ready = lost & ~st.sit_achieved
   _enter(ready, PHASE_RISE)
   _enter(not_ready, PHASE_SQUAT)
@@ -883,7 +976,13 @@ def _step_phase_machine(env, ids: torch.Tensor) -> None:
   # ---- time-driven reference pose --------------------------------------
   stage = getattr(getattr(env, "cfg", None), "stage", "randomized")
   allow_rise = stage != "sit"
+  # rise13 (2026-12-23): the rise reference clock must start at go, not at
+  # reset. Smoke test caught the ref playing the rise animation during the
+  # wait (phase still SIT) — ref_tracking then dragged the robot off the
+  # seat ~1 s in. Frozen at the seated frame until the release fires.
   inc_rise = act & st.sit_achieved & ~st.success & allow_rise
+  if bool(getattr(getattr(env, "cfg", None), "wait_go_enabled", False)):
+    inc_rise = inc_rise & st.go
   st.rise_frames = torch.where(inc_rise, st.rise_frames + 1, st.rise_frames)
 
   u_down = torch.clamp(st.time_frames.float() * dt / max(ref.down_time_s, 1e-6), 0.0, 1.0)
@@ -955,8 +1054,31 @@ def _step_phase_machine(env, ids: torch.Tensor) -> None:
     _ul[:, 0] = st.stand_local[:, 0] + (_rpx - 0.22)
     _ul[:, 2] = st.stand_local[:, 2] + (_rpz - 0.42)
     ref_up = _ul
+  if bool(getattr(getattr(env, "cfg", None), "wait_go_enabled", False)):
+    # rise13: while waiting (phase SIT, pre-go) hold the reference at the
+    # env's own seated pose. The analytic table seat is ~13 cm lower —
+    # tracking it crushed the robot into the stool. At go the ref returns
+    # to the standard table-driven rise path (already ridden from 0.37).
+    _waiting = (phase == PHASE_SIT) & (~st.go)
+    if bool(_waiting.any()):
+      rise_j = torch.where(_waiting.unsqueeze(-1), st.snap_seated_joint_pos, rise_j)
+      ref_up = torch.where(_waiting.unsqueeze(-1), st.snap_seat_local, ref_up)
   ref_j = torch.where(use_rise.unsqueeze(-1), rise_j, down_j)
   st.ref_joint_pos = torch.where(act.unsqueeze(-1), ref_j, st.ref_joint_pos)
+  # STAND_FINAL static reference bias (2026-12-22): gravity-compensation
+  # offset baked into the reference table (residual-equivalent, deployment-
+  # legal). Blended in over stand_final_bias_blend_s from phase entry.
+  _bias_vec = _stand_bias_vec(env, st.ref_joint_pos.shape[-1], st.ref_joint_pos.device)
+  if bool((_bias_vec != 0.0).any()):
+    _in_final_b = phase == PHASE_STAND_FINAL
+    if bool(_in_final_b.any()):
+      _blend_s = max(float(getattr(env.cfg, "stand_final_bias_blend_s", 0.25)), 1e-3)
+      _blend = (st.phase_time / _blend_s).clamp(0.0, 1.0).unsqueeze(-1)
+      st.ref_joint_pos = torch.where(
+        _in_final_b.unsqueeze(-1),
+        st.ref_joint_pos + _blend * _bias_vec.unsqueeze(0),
+        st.ref_joint_pos,
+      )
   ref_local = torch.where(use_rise.unsqueeze(-1), ref_up, ref_down)
   st.ref_pelvis_local = torch.where(act.unsqueeze(-1), ref_local, st.ref_pelvis_local)
   ref_pitch_now = torch.where(use_rise, rise_pitch, torch.zeros_like(rise_pitch))
@@ -1149,31 +1271,36 @@ def _get_seated_snapshots(env, path: str):
   if not os.path.isabs(path):
     path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), path)
   cache = getattr(env, "_ss_snap_cache", None)
-  if cache is not None and cache[0] == path:
-    return cache[1]
+  if cache is None:
+    cache = {}
+    env._ss_snap_cache = cache
+  if path in cache:
+    return cache[path]
   if not os.path.exists(path):
-    print(f"[WARN] seated snapshot file not found: {path}; falling back to IK seated pose")
-    env._ss_snap_cache = (path, None)
+    print(f"[WARN] snapshot file not found: {path}; falling back to analytic pose")
+    cache[path] = None
     return None
   d = np.load(path)
   snap = {k: torch.from_numpy(np.asarray(d[k], dtype=np.float32)) for k in d.files}
-  print(f"[INFO] loaded seated snapshots: {path} n={snap['root_rel'].shape[0]}")
-  env._ss_snap_cache = (path, snap)
+  print(f"[INFO] loaded snapshots: {path} n={snap['root_rel'].shape[0]}")
+  cache[path] = snap
   return snap
 
 
 def _write_seated_snapshot_pose(
   env, env_ids, origins, robot, stool, dx, dy, dz, yaw, rx, ry,
-  stool_x, stool_y, stool_yaw, snap, q_noise, qd_noise,
+  stool_x, stool_y, stool_yaw, snap, q_noise, qd_noise, z_bump=0.0,
+  vel_noise=0.05,
 ):
   """Stage A reset: write a real seated snapshot (model_399) with perturbations."""
   dev = env.device
   n = len(env_ids)
   names = list(robot.joint_names)
   qstd = torch.full((len(names),), float(q_noise), device=dev)
+  _arm_floor = max(float(q_noise), 0.05) if float(q_noise) > 0.0 else 0.0
   qstd = torch.where(
     torch.tensor([("shoulder" in nm or "elbow" in nm) for nm in names], device=dev),
-    torch.full((len(names),), max(float(q_noise), 0.05), device=dev),
+    torch.full((len(names),), _arm_floor, device=dev),
     qstd,
   )
 
@@ -1181,7 +1308,7 @@ def _write_seated_snapshot_pose(
   base_root = snap["root_rel"]
   root[:, 0] = origins[:, 0] + base_root[:, 0] + rx
   root[:, 1] = origins[:, 1] + base_root[:, 1] + ry
-  root[:, 2] = base_root[:, 2]
+  root[:, 2] = base_root[:, 2] + float(z_bump)
 
   # yaw perturbation applied on top of the snapshot orientation (world z)
   q0 = snap["quat"]
@@ -1196,8 +1323,8 @@ def _write_seated_snapshot_pose(
   root[:, 4] = nx
   root[:, 5] = ny
   root[:, 6] = nz
-  root[:, 7:10] = snap["linvel"] + (torch.rand((n, 3), device=dev) * 2.0 - 1.0) * 0.05
-  root[:, 10:13] = snap["angvel"] + (torch.rand((n, 3), device=dev) * 2.0 - 1.0) * 0.10
+  root[:, 7:10] = snap["linvel"] + (torch.rand((n, 3), device=dev) * 2.0 - 1.0) * float(vel_noise)
+  root[:, 10:13] = snap["angvel"] + (torch.rand((n, 3), device=dev) * 2.0 - 1.0) * (2.0 * float(vel_noise))
   robot.write_root_state_to_sim(root, env_ids=env_ids)
 
   qn = (torch.rand((n, len(names)), device=dev) * 2.0 - 1.0) * qstd.unsqueeze(0)
@@ -1279,6 +1406,30 @@ def _write_seated_pose(
   stool.write_mocap_pose_to_sim(mocap, env_ids=env_ids)
 
 
+def _stand_bias_vec(env, nj: int, dev) -> "torch.Tensor":
+  """Build (and cache) the STAND_FINAL reference bias vector [nj]."""
+  cached = getattr(env, "_ss_stand_bias", None)
+  if cached is not None:
+    return cached
+  robot = None
+  try:
+    robot = env.scene["robot"]
+  except Exception:
+    robot = None
+  names = list(getattr(robot, "joint_names", []) or [])
+  vec = torch.zeros(nj, device=dev)
+  if not names:
+    env._ss_stand_bias = vec
+    return vec
+  cfg = getattr(env, "cfg", None)
+  bias_map = getattr(cfg, "stand_final_ref_bias", None) or {}
+  for name, val in bias_map.items():
+    if name in names:
+      vec[names.index(name)] = float(val)
+  env._ss_stand_bias = vec
+  return vec
+
+
 def reset_sit_stand(
   env,
   env_ids=None,
@@ -1295,9 +1446,15 @@ def reset_sit_stand(
   filter_initial_contacts: bool = True,
   max_resample: int = 8,
   init_seated: bool = False,
+  preset_sit_hold: bool = True,
   seated_q_noise: float = 0.0,
   seated_qd_noise: float = 0.0,
+  seated_vel_noise: float = 0.05,
   seated_snapshot_file: str = "",
+  stand_snapshot_file: str = "",
+  stand_snapshot_frac: float = 0.0,
+  stand_q_noise: float = 0.02,
+  stand_qd_noise: float = 0.05,
 ) -> None:
   """Reset-event: place robot in default stand pose and stool at sampled pose.
 
@@ -1327,22 +1484,95 @@ def reset_sit_stand(
   stats["envs_total"] += n
 
   snap_used = None
+  _clock_ids = None
+  stand_env_ids = None
+  stand_snap_used = None
+  stool_pos_bk = None
+  pelvis_bk = None
   if init_seated:
-    _snap = _get_seated_snapshots(env, seated_snapshot_file)
-    if _snap is not None:
-      _pick = torch.randint(0, int(_snap["root_rel"].shape[0]), (n,))
-      snap_used = {k: v[_pick].to(dev) for k, v in _snap.items()}
+    # Mixed-slot reset (2026-12-22 实验结论): the first
+    # stand_snapshot_frac of the env slots start directly from stand-entry
+    # snapshots (PHASE_STAND_FINAL); the rest run the full sit->rise chain.
+    _stand_snap = (
+      _get_seated_snapshots(env, stand_snapshot_file)
+      if (stand_snapshot_file and stand_snapshot_frac > 0.0)
+      else None
+    )
+    _k = int(round(float(stand_snapshot_frac) * env.num_envs)) if _stand_snap is not None else 0
+    _ids_list = env_ids.tolist() if torch.is_tensor(env_ids) else list(env_ids)
+    _stand_list = [i for i in _ids_list if i < _k]
+    _seated_list = [i for i in _ids_list if i >= _k]
+
+    stool_pos_bk = torch.zeros((n, 3), device=dev)
+    pelvis_bk = torch.zeros((n, 3), device=dev)
+
+    _stand_pos = torch.tensor([_ids_list.index(i) for i in _stand_list], dtype=torch.long, device=dev)
+    _seated_pos = torch.tensor([_ids_list.index(i) for i in _seated_list], dtype=torch.long, device=dev)
+    if _stand_list:
+      stand_env_ids = torch.tensor(_stand_list, dtype=torch.long, device=dev)
+      _m = len(_stand_list)
+      _pick = torch.randint(0, int(_stand_snap["root_rel"].shape[0]), (_m,))
+      stand_snap_used = {k: v[_pick].to(dev) for k, v in _stand_snap.items()}
+      _sdx = _sample(stool_dx, _m, dev)
+      _sdy = _sample(stool_dy, _m, dev)
+      _sdz = _sample(stool_z, _m, dev)
+      _syaw = _sample(robot_yaw, _m, dev)
+      _srx = _sample(robot_xy, _m, dev)
+      _sry = _sample(robot_xy, _m, dev)
+      _stand_origins = env.scene.env_origins[stand_env_ids]
+      _stand_z_bump = 0.012  # clear the STAND_FINAL dropped threshold (0.389)
       _write_seated_snapshot_pose(
-        env, env_ids, origins, robot, stool, dx, dy, dz, yaw, rx, ry,
-        stool_x, stool_y, stool_yaw, snap_used, seated_q_noise, seated_qd_noise,
+        env, stand_env_ids, _stand_origins, robot, stool,
+        _sdx, _sdy, _sdz, _syaw, _srx, _sry,
+        stool_x, stool_y, stool_yaw, stand_snap_used,
+        stand_q_noise, stand_qd_noise, z_bump=_stand_z_bump,
       )
-    else:
-      _write_seated_pose(
-        env, env_ids, origins, robot, stool,
-        dx, dy, dz, yaw, rx, ry,
-        stool_x, stool_y, stool_yaw, seat_height,
-        seated_q_noise, seated_qd_noise,
-      )
+      stool_pos_bk[_stand_pos, 0] = _stand_origins[:, 0] + float(stool_x) + _sdx
+      stool_pos_bk[_stand_pos, 1] = _stand_origins[:, 1] + float(stool_y) + _sdy
+      stool_pos_bk[_stand_pos, 2] = _sdz
+      pelvis_bk[_stand_pos, 0] = _stand_origins[:, 0] + stand_snap_used["root_rel"][:, 0] + _srx
+      pelvis_bk[_stand_pos, 1] = _stand_origins[:, 1] + stand_snap_used["root_rel"][:, 1] + _sry
+      pelvis_bk[_stand_pos, 2] = stand_snap_used["root_rel"][:, 2] + _stand_z_bump
+
+    if _seated_list:
+      _seated_ids = torch.tensor(_seated_list, dtype=torch.long, device=dev)
+      _snap = _get_seated_snapshots(env, seated_snapshot_file)
+      _o = env.scene.env_origins[_seated_ids]
+      _sdx = _sample(stool_dx, len(_seated_list), dev)
+      _sdy = _sample(stool_dy, len(_seated_list), dev)
+      _sdz = _sample(stool_z, len(_seated_list), dev)
+      _syaw = _sample(robot_yaw, len(_seated_list), dev)
+      _srx = _sample(robot_xy, len(_seated_list), dev)
+      _sry = _sample(robot_xy, len(_seated_list), dev)
+      if _snap is not None:
+        _pick = torch.randint(0, int(_snap["root_rel"].shape[0]), (len(_seated_list),))
+        snap_used = {k: v[_pick].to(dev) for k, v in _snap.items()}
+        _clock_ids = _seated_ids
+        _write_seated_snapshot_pose(
+          env, _seated_ids, _o, robot, stool,
+          _sdx, _sdy, _sdz, _syaw, _srx, _sry,
+          stool_x, stool_y, stool_yaw, snap_used, seated_q_noise, seated_qd_noise,
+          vel_noise=seated_vel_noise,
+        )
+        stool_pos_bk[_seated_pos, 0] = _o[:, 0] + float(stool_x) + _sdx
+        stool_pos_bk[_seated_pos, 1] = _o[:, 1] + float(stool_y) + _sdy
+        stool_pos_bk[_seated_pos, 2] = _sdz
+        pelvis_bk[_seated_pos, 0] = _o[:, 0] + snap_used["root_rel"][:, 0] + _srx
+        pelvis_bk[_seated_pos, 1] = _o[:, 1] + snap_used["root_rel"][:, 1] + _sry
+        pelvis_bk[_seated_pos, 2] = snap_used["root_rel"][:, 2]
+      else:
+        _write_seated_pose(
+          env, _seated_ids, _o, robot, stool,
+          _sdx, _sdy, _sdz, _syaw, _srx, _sry,
+          stool_x, stool_y, stool_yaw, seat_height,
+          seated_q_noise, seated_qd_noise,
+        )
+        stool_pos_bk[_seated_pos, 0] = _o[:, 0] + float(stool_x) + _sdx
+        stool_pos_bk[_seated_pos, 1] = _o[:, 1] + float(stool_y) + _sdy
+        stool_pos_bk[_seated_pos, 2] = _sdz
+        pelvis_bk[_seated_pos, 0] = _o[:, 0] + _srx
+        pelvis_bk[_seated_pos, 1] = _o[:, 1] + _sry
+        pelvis_bk[_seated_pos, 2] = stand_height
     _refresh_contacts(env)
   elif filter_initial_contacts:
     attempts = torch.zeros(n, dtype=torch.long, device=dev)
@@ -1385,14 +1615,18 @@ def reset_sit_stand(
     _refresh_contacts(env)
 
   # Final poses for state bookkeeping.
-  stool_pos = torch.zeros((n, 3), device=dev)
-  stool_pos[:, 0] = origins[:, 0] + stool_x + dx
-  stool_pos[:, 1] = origins[:, 1] + stool_y + dy
-  stool_pos[:, 2] = dz
-  stand_pelvis = torch.zeros((n, 3), device=dev)
-  stand_pelvis[:, 0] = origins[:, 0] + rx
-  stand_pelvis[:, 1] = origins[:, 1] + ry
-  stand_pelvis[:, 2] = stand_height
+  if init_seated and stool_pos_bk is not None:
+    stool_pos = stool_pos_bk
+    stand_pelvis = pelvis_bk
+  else:
+    stool_pos = torch.zeros((n, 3), device=dev)
+    stool_pos[:, 0] = origins[:, 0] + stool_x + dx
+    stool_pos[:, 1] = origins[:, 1] + stool_y + dy
+    stool_pos[:, 2] = dz
+    stand_pelvis = torch.zeros((n, 3), device=dev)
+    stand_pelvis[:, 0] = origins[:, 0] + rx
+    stand_pelvis[:, 1] = origins[:, 1] + ry
+    stand_pelvis[:, 2] = stand_height
   seat_top_z = dz + float(seat_height)
 
   # Remember where the feet were planted, for the foot-drift penalty.
@@ -1416,18 +1650,106 @@ def reset_sit_stand(
   except Exception:
     pass
 
-  reset_state(env, env_ids, stool_pos, seat_top_z, stand_pelvis, init_seated=init_seated)
+  reset_state(
+    env, env_ids, stool_pos, seat_top_z, stand_pelvis,
+    init_seated=init_seated,
+    preset_sit_hold=preset_sit_hold,
+    stand_snapshot_ids=stand_env_ids,
+    stand_snapshot_pelvis=(pelvis_bk[torch.tensor([_ids_list.index(i) for i in stand_env_ids.tolist()], dtype=torch.long, device=dev)] if stand_env_ids is not None else None),
+    stand_snapshot_stool_pos=(stool_pos_bk[torch.tensor([_ids_list.index(i) for i in stand_env_ids.tolist()], dtype=torch.long, device=dev)] if stand_env_ids is not None else None),
+  )
 
-  if snap_used is not None:
+  if snap_used is not None and _clock_ids is not None:
     # Restore the state-machine clocks/EMA of the real seated snapshot so the
     # resumed policy sees the same observation distribution it was trained on.
+    # (Mixed-slot: seated subset only; stand slots stay in STAND_FINAL.)
     st = get_state(env)
-    st.phase[env_ids] = PHASE_SIT
-    st.sit_achieved[env_ids] = True
-    st.phase_time[env_ids] = snap_used["phase_time"]
-    st.phase_frames[env_ids] = torch.clamp((snap_used["phase_time"] / 0.02).long(), 0, 1000)
-    st.sit_frames[env_ids] = snap_used["sit_frames"].long()
-    st.long_sit_frames[env_ids] = snap_used["long_sit_frames"].long()
-    st.long_sit_max_frames[env_ids] = torch.maximum(st.long_sit_max_frames[env_ids], snap_used["long_sit_frames"].long())
-    st.pitch_ema[env_ids] = snap_used["pitch_ema"]
-    st.seat_contact_time[env_ids] = snap_used["seat_contact_time"]
+    st.phase[_clock_ids] = PHASE_SIT
+    st.sit_achieved[_clock_ids] = True
+    _wg_on = bool(getattr(getattr(env, "cfg", None), "wait_go_enabled", False))
+    st.phase_time[_clock_ids] = snap_used["phase_time"]
+    st.phase_frames[_clock_ids] = torch.clamp((snap_used["phase_time"] / 0.02).long(), 0, 1000)
+    st.sit_frames[_clock_ids] = snap_used["sit_frames"].long()
+    if _wg_on:
+      st.long_sit_frames[_clock_ids] = 0
+      st.long_sit_max_frames[_clock_ids] = 0
+    else:
+      st.long_sit_frames[_clock_ids] = snap_used["long_sit_frames"].long()
+      st.long_sit_max_frames[_clock_ids] = torch.maximum(st.long_sit_max_frames[_clock_ids], snap_used["long_sit_frames"].long())
+    st.pitch_ema[_clock_ids] = snap_used["pitch_ema"]
+    st.seat_contact_time[_clock_ids] = snap_used["seat_contact_time"]
+    if "time_frames" in snap_used:
+      if _wg_on:
+        # E handoff time spec: go clock + sit-hold counters start at the
+        # handoff moment, NOT from the pool recording time.
+        st.time_frames[_clock_ids] = 0
+      else:
+        st.time_frames[_clock_ids] = snap_used["time_frames"].long()
+    if "ref_pelvis_local" in snap_used:
+      st.ref_pelvis_local[_clock_ids] = snap_used["ref_pelvis_local"]
+    if bool(getattr(getattr(env, "cfg", None), "wait_go_enabled", False)):
+      # Wait-ref anchor = the pose the robot actually spawns in (snapshot
+      # joints + spawn noise). Zero tracking error at t=0; a real pose
+      # model_399 held for 20 s with sit_ok.
+      _root = robot.data.root_link_pos_w[_clock_ids]
+      _stool = st.stool_pos[_clock_ids]
+      _sl = torch.zeros((len(_clock_ids), 3), device=dev)
+      _sl[:, 0] = _root[:, 0] - _stool[:, 0]
+      _sl[:, 1] = _root[:, 1] - _stool[:, 1]
+      _sl[:, 2] = _root[:, 2]
+      # Clamp the wait-ref into the soft-limit safe band: the m399 snapshot
+      # sits DEEP (hip_pitch ~-2.18) and tracking it pushed hip_pitch past
+      # its soft lower limit (~-1.825) -> joint_soft_limit deaths while
+      # seated. Tracking a clamped ref pulls the joints back inside.
+      _sjl = robot.data.soft_joint_pos_limits[_clock_ids]
+      _lo = _sjl[..., 0] + 0.08
+      _hi = _sjl[..., 1] - 0.08
+      st.snap_seated_joint_pos[_clock_ids] = torch.clamp(
+        robot.data.joint_pos[_clock_ids], _lo, _hi
+      )
+      st.snap_seat_local[_clock_ids] = _sl
+    # replay fix (实验结论 2026-12-23 19:42): restore the remaining
+    # per-env state that the policy observes or the solver warm-starts from.
+    _am = getattr(env, "action_manager", None)
+    if _am is not None and "last_action" in snap_used:
+      _am.action[_clock_ids] = snap_used["last_action"].to(
+        device=_am.action.device, dtype=_am.action.dtype
+      )
+    _sim = getattr(env, "sim", None)
+    if _sim is not None:
+      if "ctrl" in snap_used:
+        _sim.data.ctrl[_clock_ids] = snap_used["ctrl"].to(
+          device=_sim.data.ctrl.device, dtype=_sim.data.ctrl.dtype
+        )
+      _sim.forward()
+      if "qacc_warmstart" in snap_used:
+        _sim.data.qacc_warmstart[_clock_ids] = snap_used["qacc_warmstart"].to(
+          device=_sim.data.qacc_warmstart.device, dtype=_sim.data.qacc_warmstart.dtype
+        )
+    _om = getattr(env, "observation_manager", None)
+    if _om is not None:
+      _om._obs_buffer = None
+    # replay fix 2 (实验结论 2026-12-23 19:42): action-delay buffers
+    # (0..10 physics steps stochastic lag, per-env history + lag state)
+    _acts = getattr(robot, "actuators", None)
+    if _acts is not None:
+      for _di, _a in enumerate(_acts):
+        _dbs = getattr(_a, "_delay_buffers", None)
+        if not _dbs:
+          continue
+        for _db in _dbs.values():
+          _k = "delay%d" % _di
+          if _k + "_buf" not in snap_used:
+            continue
+          _cb = _db._buffer
+          _b = snap_used[_k + "_buf"].to(dev)
+          _shape = (int(_cb._max_len), int(env.num_envs)) + tuple(_b.shape[2:])
+          if _cb._buffer is None or tuple(_cb._buffer.shape) != _shape:
+            _cb._buffer = torch.zeros(_shape, device=dev, dtype=_b.dtype)
+          _cb._buffer[:, _clock_ids] = _b.permute(1, 0, 2)
+          _cb._pointer = int(round(float(snap_used[_k + "_ptr"][0])))
+          _cb._num_pushes[_clock_ids] = snap_used[_k + "_num_pushes"].to(dev).long()
+          _db._current_lags[_clock_ids] = snap_used[_k + "_lags"].to(dev).long()
+          _db._step_count[_clock_ids] = snap_used[_k + "_step_count"].to(dev).long()
+          if _k + "_phase" in snap_used:
+            _db._phase_offsets[_clock_ids] = snap_used[_k + "_phase"].to(dev).long()

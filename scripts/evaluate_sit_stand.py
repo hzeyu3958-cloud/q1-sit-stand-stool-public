@@ -190,6 +190,10 @@ class EvalArgs:
   disabling it makes a 20-episode validation several times faster."""
   episode_length_s: float = 0.0  # 0 -> keep config; else override cfg.episode_length_s
   long_target_s: float = 0.0  # 0 -> legacy stage scoring; >0 -> long-hold acceptance
+  spawn_seated_real_hold: bool = False
+  """Acceptance mode: spawn seated (planted feet) but accrue the sit hold for
+  real — the rise stays gated until the robot has actually held the seat for
+  thresholds.sit_hold_time (15 s with stage rise15)."""
 
 
 def _load_policy(env, env_wrapped, task_id: str, checkpoint: str, device: str, tmp_dir: Path):
@@ -247,6 +251,18 @@ def main() -> None:
   cfg = load_env_cfg(args.task_id)
   assert isinstance(cfg, SitStandEnvCfg)
   apply_stage_defaults(cfg, args.stage)
+  if args.spawn_seated_real_hold:
+    _rs = cfg.events.get("reset_sit_stand")
+    if _rs is None:
+      raise SystemExit("spawn_seated_real_hold requires the reset_sit_stand event")
+    _rs.params["init_seated"] = True
+    _rs.params["preset_sit_hold"] = True  # obs stay exactly as trained
+    _rs.params["seated_snapshot_file"] = "logs/stage1a/seated_snapshots_m399.npz"
+    if bool(getattr(cfg, "wait_go_enabled", False)):
+      # rise13: the release signal itself carries the acceptance gate.
+      cfg.wait_go_fixed_s = float(args.long_target_s if args.long_target_s > 0.0 else 15.0)
+    else:
+      cfg.sit_hold_gate_s = float(args.long_target_s if args.long_target_s > 0.0 else 15.0)
   # Apply runtime config (elbow target cap, balance tracking, reference,
   # thresholds, control decimation) actually used to train the checkpoint,
   # so the evaluated environment matches training (not only in the report).
@@ -303,8 +319,35 @@ def main() -> None:
         applied_from_training["pitch_ema_tau_s"] = "training_env.yaml"
       except Exception:
         pass
+    if "stand_final_bias_enabled" in train_env_yaml:
+      cfg.stand_final_bias_enabled = bool(train_env_yaml["stand_final_bias_enabled"])
+      applied_from_training["stand_final_bias_enabled"] = "training_env.yaml"
+    if "stand_final_ref_bias" in train_env_yaml:
+      _b = train_env_yaml["stand_final_ref_bias"]
+      cfg.stand_final_ref_bias = dict(_b) if _b else {}
+      applied_from_training["stand_final_ref_bias"] = "training_env.yaml"
+    if "wait_go_enabled" in train_env_yaml:
+      cfg.wait_go_enabled = bool(train_env_yaml["wait_go_enabled"])
+      applied_from_training["wait_go_enabled"] = "training_env.yaml"
+    for _k in ("wait_go_min_s", "wait_go_max_s", "early_leave_weight"):
+      if _k in train_env_yaml:
+        try:
+          setattr(cfg, _k, float(train_env_yaml[_k]))
+        except Exception:
+          pass
     sync_reward_weights(cfg)
     sync_obs_extras(cfg)
+    if str(train_env_yaml.get("stage", "")) == "rise_a" and bool(cfg.obs_extras):
+      # Training ran with the rise_a stage which appends the rise_u observation
+      # term (+1 dim). The eval stage may differ (e.g. rise15); restore the
+      # term so the checkpoint obs dim matches (95 vs 94 crash otherwise).
+      from sit_stand.config import ObservationTermCfg as _OTC
+      from sit_stand.mdp import observations as _obs_mod
+      for _gname in ("actor", "critic"):
+        _grp = cfg.observations.get(_gname)
+        if _grp is not None and "rise_u" not in _grp.terms:
+          _grp.terms["rise_u"] = _OTC(func=_obs_mod.rise_u, params={})
+      applied_from_training["rise_u_term"] = "training_env.yaml(stage=rise_a)"
   if args.episode_length_s > 0.0:
     cfg.episode_length_s = float(args.episode_length_s)
   cfg.scene.num_envs = 1
@@ -558,6 +601,9 @@ def main() -> None:
 
   for ep in range(args.episodes):
     obs, _ = env_wrapped.reset()
+    if args.spawn_seated_real_hold:
+      from sit_stand.mdp.state import get_state as _get_state
+      _get_state(env).long_sit_frames.zero_()
     # ---- episode initial layout (recorded for reproducibility) ----
     st0 = get_state(env)
     init_root = robot.data.root_link_pos_w[0].detach().cpu().numpy()

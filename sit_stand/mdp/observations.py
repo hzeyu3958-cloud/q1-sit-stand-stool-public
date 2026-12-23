@@ -72,7 +72,11 @@ def phase_progress(
   phase_time = torch.clamp(st.phase_time / 3.0, 0.0, 1.0)
   sit_frac = torch.clamp(st.sit_frames.float() / hold_sit, 0.0, 1.0)
   stand_frac = torch.clamp(st.stand_frames.float() / hold_stand, 0.0, 1.0)
-  success = st.success.float()
+  # 2026-12-23: freeze the success feature at 0. The 0->1 flip at the success
+  # moment acted as a behavior switch in the policy input (post-success sweep/
+  # stumble deaths cluster exactly at the flip time). The success=0 branch is
+  # the stable standing behavior; keeping it active forever removes the switch.
+  success = torch.zeros_like(st.success.float())
   out = torch.stack([phase_frac, phase_time, sit_frac, stand_frac, success], dim=-1)
   return out.view(b, 5)
 
@@ -152,3 +156,14 @@ def time_since_seated(env, cap: float = 30.0, scale: float = 15.0) -> torch.Tens
   compute_metrics(env)  # ensures the phase machine advanced (fills state clocks)
   st = get_state(env)
   return (torch.clamp(st.seat_contact_time, 0.0, float(cap)) / max(float(scale), 1e-6)).unsqueeze(-1)
+
+
+def go_signal(env) -> torch.Tensor:
+  """rise13 release signal, shape (B, 1): +1 after go, -1 before.
+
+  Emitted as +-1 so the empirical normalization for this new column is
+  mean 0 / var 1 by construction (实验结论 2026-12-23: fixed
+  normalization). Appended as the LAST obs column for actor and critic.
+  """
+  st = get_state(env)
+  return (st.go.float() * 2.0 - 1.0).unsqueeze(-1)

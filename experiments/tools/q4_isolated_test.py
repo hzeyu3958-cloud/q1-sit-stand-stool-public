@@ -155,10 +155,13 @@ def run_episode(env, env_wrapped, policy, st, robot, term, ti, ji, n, dt, steps,
   return metrics, dict(state["entry"])
 
 
-def compute_comp(env, robot, ji, entry, n, phys_dt, iterations=3, settle_s=1.5):
-  """Static gravity compensation at each env's entry pose (root free)."""
+def compute_comp(env, robot, ji, entry, n, phys_dt, iterations=4, settle_s=0.25):
+  """Static gravity compensation at each env's entry pose (root free).
+  Short-window settle + per-iteration clamp inside soft limits (0.03 margin)
+  to avoid divergence on unstable poses (Q5 gate-0 fix)."""
   q_entry = entry["qpos"].clone()
   root_pose = entry["root_pose"].clone()
+  soft = robot.data.soft_joint_pos_limits.detach().clone()
   q_cmd = q_entry.clone()
   zeros = torch.zeros_like(q_entry)
   for _ in range(iterations):
@@ -179,6 +182,10 @@ def compute_comp(env, robot, ji, entry, n, phys_dt, iterations=3, settle_s=1.5):
     for jname in PITCH_JOINTS:
       update[:, ji[jname]] = err[:, ji[jname]]
     q_cmd = q_cmd + update
+    for jname in PITCH_JOINTS:
+      j = ji[jname]
+      lo, hi = soft[:, j, 0] + 0.03, soft[:, j, 1] - 0.03
+      q_cmd[:, j] = q_cmd[:, j].clamp(lo, hi)
   comp = q_cmd - q_entry
   return comp[:, [ji[j] for j in PITCH_JOINTS]]
 

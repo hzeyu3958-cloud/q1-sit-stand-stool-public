@@ -162,6 +162,8 @@ def main(
   sync_randomization(cfg)
   sync_action_scale(cfg)
   sync_obs_extras(cfg)
+  cfg.stand_final_ref_bias = {}
+  cfg.bias_enabled = False
 
   device = "cuda:0"
   env = ManagerBasedRlEnv(cfg=cfg, device=device, render_mode=None)

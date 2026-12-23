@@ -170,6 +170,7 @@ def seat_support_reward(
   env,
   stop_after_achieved: bool = False,
   require_sit_ok: bool = False,
+  stop_after_go: bool = False,
 ) -> torch.Tensor:
   """Effective weight bearing on the seat (upward force >= threshold).
 
@@ -191,6 +192,8 @@ def seat_support_reward(
     active = m["support_ok"]
   if stop_after_achieved:
     active = active & ~st.sit_achieved
+  if stop_after_go:
+    active = active & (~st.go)
   return active.float()
 
 
@@ -203,6 +206,7 @@ def load_dense_reward(
   max_penetration: float = 0.06,
   sit_tilt_max: float = 0.45,
   stop_after_achieved: bool = False,
+  stop_after_go: bool = False,
 ) -> torch.Tensor:
   """Dense 0..1 landing-position x load reward during landing (new term).
 
@@ -242,6 +246,8 @@ def load_dense_reward(
   out = torch.where(valid, gate * place * load, torch.zeros_like(place))
   if stop_after_achieved:
     out = out * (~st.sit_achieved).float()
+  if stop_after_go:
+    out = out * (~st.go).float()
   return out
 
 
@@ -250,6 +256,7 @@ def load_deficit_penalty(
   target: float = 0.35,
   down_start: float = 0.75,
   stop_after_achieved: bool = False,
+  stop_after_go: bool = False,
 ) -> torch.Tensor:
   """Positive deficit 0..1 to be weighted negatively: hover/low-load penalty.
 
@@ -269,11 +276,13 @@ def load_deficit_penalty(
   active = active.float()
   if stop_after_achieved:
     active = active * (~st.sit_achieved).float()
+  if stop_after_go:
+    active = active * (~st.go).float()
   return active * deficit
 
 
 def sit_progress_reward(
-  env, hold_frames: int, stop_after_achieved: bool = False
+  env, hold_frames: int, stop_after_achieved: bool = False, stop_after_go: bool = False
 ) -> torch.Tensor:
   """Continuous sit-hold progress 0..1 while sit_ok holds in SIT phase."""
   m = compute_metrics(env)
@@ -281,6 +290,8 @@ def sit_progress_reward(
   ok = (st.phase == PHASE_SIT) & m["sit_ok"]
   if stop_after_achieved:
     ok = ok & ~st.sit_achieved
+  if stop_after_go:
+    ok = ok & (~st.go)
   progress = torch.clamp(st.sit_frames.float() / max(hold_frames, 1), 0.0, 1.0)
   return ok.float() * progress
 
@@ -289,6 +300,7 @@ def long_sit_progress_reward(
   env,
   target_frames: int = 750,
   stop_after_achieved: bool = False,
+  stop_after_go: bool = False,
 ) -> torch.Tensor:
   """Long-hold progress 0..1 over ``target_frames`` continuous sit-ok frames.
 
@@ -309,6 +321,8 @@ def long_sit_progress_reward(
   ok = (st.phase == PHASE_SIT) & m["sit_ok"]
   if stop_after_achieved:
     ok = ok & ~st.sit_achieved
+  if stop_after_go:
+    ok = ok & (~st.go)
   progress = torch.clamp(
     st.long_sit_frames.float() / max(int(target_frames), 1), 0.0, 1.0
   )
@@ -854,6 +868,51 @@ def joint_soft_margin_penalty(
   return pen.sum(dim=-1)
 
 
+def stand_drift_penalty(
+  env, deadzone: float = 0.03, scale: float = 50.0, max_penalty: float = 5.0
+) -> torch.Tensor:
+  """记录 2026-12-23: pelvis xy drift from the STAND_FINAL entry anchor.
+
+  Deadzone + strong continuous penalty (NOT hard termination):
+    r = clip(-scale * max(0, d_xy - deadzone), -max_penalty, 0)
+  0-3 cm deadzone (Gate 0 entry offset); -1.0/step at 5 cm, -4.5/step at
+  12 cm, capped -5.0 so the critic never blows up. Active only in
+  STAND_FINAL (anchor is meaningless elsewhere). Register with weight 1.0.
+  """
+  st = get_state(env)
+  robot = env.scene["robot"]
+  d_xy = torch.norm(robot.data.root_link_pos_w[:, :2] - st.stand_anchor_xy, dim=-1)
+  pen = torch.clamp(
+    -float(scale) * torch.clamp(d_xy - float(deadzone), min=0.0),
+    min=-float(max_penalty),
+    max=0.0,
+  )
+  in_final = (st.phase == PHASE_STAND_FINAL).float()
+  return pen * in_final
+
+
+def termination_penalty_flag(env) -> torch.Tensor:
+  """记录 2026-12-23: 1.0 on the control step any NON-timeout termination
+  fires (fall / forbidden contact / soft limit / tilt / nonfinite / seat).
+  Pair with weight -250.0 so "bank success 8 + final_stand 200, then die and
+  reset to re-earn 208" is a guaranteed net loss (-42). A clean timeout
+  (survived the episode) is NOT penalized. Termination manager is computed
+  BEFORE the reward manager inside ManagerBasedRlEnv.step, so same-step
+  flags are visible here."""
+  tm = getattr(env, "termination_manager", None)
+  fired = torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
+  if tm is None:
+    return fired.float()
+  for name in list(getattr(tm, "active_terms", None) or []):
+    if name == "time_out":
+      continue
+    try:
+      fired = fired | tm.get_term(name).bool()
+    except Exception:
+      continue
+  return fired.float()
+
+
 def forbidden_contact_penalty(env) -> torch.Tensor:
   """Count of forbidden-contact groups reporting contact."""
   m = compute_metrics(env)
@@ -879,3 +938,23 @@ def excessive_joint_velocity(env, max_velocity: float = 12.0) -> torch.Tensor:
   robot = env.scene["robot"]
   v = torch.abs(robot.data.joint_vel)
   return torch.clamp(v - max_velocity, min=0.0).sum(dim=-1)
+
+
+def early_seat_leave_penalty(
+  env, grace_s: float = 0.5, support_min: float = 0.05
+) -> torch.Tensor:
+  """rise13: per-step penalty while waiting (phase==SIT, pre-go) when the
+  seat support is lost — the policy tried to rise before its release.
+
+  Returns 0 unless cfg.wait_go_enabled. Grace window covers the spawn
+  contact flicker (raw contact settles ~0.2 s after reset).
+  """
+  st = get_state(env)
+  cfg = getattr(env, "cfg", None)
+  if not bool(getattr(cfg, "wait_go_enabled", False)):
+    return torch.zeros(env.num_envs, device=env.device)
+  m = compute_metrics(env)
+  waiting = (st.phase == PHASE_SIT) & (~st.go)
+  grace = st.time_frames > int(round(float(grace_s) / float(env.step_dt)))
+  bad = waiting & grace & (m["support_frac"] < float(support_min))
+  return bad.float()

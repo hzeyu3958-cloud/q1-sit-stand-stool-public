@@ -70,6 +70,8 @@ class TrainConfig:
   """Clamp policy std per joint (0.35 for hip_pitch/knee/ankle_pitch, 0.20 otherwise)."""
   actor_freeze_iters: int = 0
   load_optimizer: bool = True
+  lr_force: float = 0.0
+  """If >0: after load, force fixed-schedule LR to this value (E)."""
   """If False, resume loads actor/critic but not optimizer state."""
   """Freeze actor (including std) for the first N iterations to warm the critic."""
   """If > 0, overwrite the loaded policy Gaussian std_param with this value
@@ -397,6 +399,16 @@ def run_train(task_id: str, cfg: TrainConfig, log_dir: Path) -> None:
       for _g in runner.alg.optimizer.param_groups:
         _g["lr"] = _lr
       print(f"[INFO] optimizer state skipped; lr reset to {_lr}")
+    if float(getattr(cfg, "lr_force", 0.0)) > 0.0:
+      _lr = float(cfg.lr_force)
+      try:
+        runner.alg.schedule = "fixed"
+      except Exception:
+        pass
+      runner.alg.learning_rate = _lr
+      for _g in runner.alg.optimizer.param_groups:
+        _g["lr"] = _lr
+      print(f"[INFO] lr_force: schedule={getattr(runner.alg, 'schedule', '?')} lr={_lr} param_groups={[g['lr'] for g in runner.alg.optimizer.param_groups]}")
     _record_restore_state(log_dir, str(resume_path), runner)
     if float(getattr(cfg, "std_override", 0.0)) > 0.0:
       _apply_std_override(float(cfg.std_override), runner, log_dir)

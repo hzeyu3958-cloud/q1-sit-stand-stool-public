@@ -584,6 +584,48 @@ class SitStandEnvCfg(ManagerBasedRlEnvCfg):
   """Time constant (s) of the slow torso-pitch EMA used by the
   ``pitch_ema_trend`` observation (only added when ``obs_extras``)."""
   foot_unload_only_after_sit_achieved: bool = True
+  sit_hold_gate_s: float = 0.0
+  """If > 0, the SIT->RISE transition additionally requires the independent
+  long_sit counter to have accrued this many seconds of continuous sit_ok
+  (acceptance mode: real 15 s seated hold before the rise is allowed)."""
+  wait_go_enabled: bool = False
+  """rise13 (2026-12-23): per-env release gate. While True each
+  seated-spawn env gets go_frames ~ U(wait_go_min_s, wait_go_max_s)
+  (or wait_go_fixed_s for eval); the SIT->RISE transition additionally
+  requires st.go, and the go_signal observation is appended (last
+  column, actor+critic). The ref clock starts at go; waiting-period
+  counters keep their preset values."""
+  wait_go_min_s: float = 1.0
+  wait_go_max_s: float = 18.0
+  wait_go_fixed_s: float = 0.0
+  wait_go_pre_rise_frac: float = 0.0
+  """E: fraction of envs given go_frames=0 at reset (immediate rise slots)."""
+  sit_rewards_stop_on_go: bool = False
+  """E: sit reward terms pay during the wait and stop at go (not sit_achieved)."""
+  """> 0: every seated-spawn env releases at exactly this time (eval)."""
+  early_leave_weight: float = -2.0
+  """Per-step penalty while waiting (phase==SIT, pre-go) with the seat
+  support lost (the policy tried to rise before the release)."""
+  stand_final_bias_enabled: bool = True
+  """记录 2026-12-23: canonical bias is TOXIC (true no-bias 1147
+  control = 35/64 success vs 0 with bias). rise11+ trains with this
+  OFF via --env.stand-final-bias-enabled=False."""
+  stand_final_ref_bias: dict = field(default_factory=dict)
+  """STAND_FINAL static reference bias: joint-name -> rad. Gravity-
+  compensation offset baked into the reference table (deployment-legal
+  residual-equivalent, no runtime hook). Empty dict = disabled."""
+  stand_final_bias_blend_s: float = 0.25
+  """Blend time (s) ramping the STAND_FINAL ref bias in from phase entry."""
+  stand_snapshot_file: str = ""
+  """STAND_FINAL entry snapshot pool npz for mixed-slot resets (empty=off)."""
+  stand_snapshot_frac: float = 0.0
+  """Fraction of env slots (global index < frac*num_envs) that reset
+  directly into stand-entry snapshots; the rest run the full chain."""
+  stand_q_noise: float = 0.02
+  """Half-range (rad) uniform joint-position perturbation on stand resets."""
+  stand_qd_noise: float = 0.05
+  """Half-range (m/s) uniform base linear-velocity perturbation on stand
+  resets (joint velocity noise uses the same scale)."""
   """If False, the dense ``foot_unload`` penalty is active for the whole
   PHASE_SIT (including the first second), not only after ``sit_achieved``."""
 
@@ -967,6 +1009,12 @@ def make_sit_stand_env_cfg(
         "seated_snapshot_file": (
           "logs/stage1a/seated_snapshots_m399.npz" if stage == "rise_a" else ""
         ),
+        "stand_snapshot_file": (
+          "logs/stage1a/stand_snapshots_r6.npz" if stage == "rise_a" else ""
+        ),
+        "stand_snapshot_frac": 0.7 if stage == "rise_a" else 0.0,
+        "stand_q_noise": 0.02,
+        "stand_qd_noise": 0.05,
       },
     ),
     # Compatibility no-op: the phase machine is advanced lazily and exactly
@@ -1086,6 +1134,26 @@ def make_sit_stand_env_cfg(
     ),
     "success": RewardTermCfg(func=smdp.success_once, weight=w.success, params={}),
     "stand_hold": RewardTermCfg(func=smdp.stand_hold_reward, weight=w.stand_hold, params={}),
+    # 记录 2026-12-23: post-stand pelvis drift penalty (deadzone 3 cm,
+    # -1.0/step @5 cm, -4.5/step @12 cm, cap -5.0) + failure termination
+    # penalty -250 (kills the die-and-re-earn-208 loop). Fixed weights,
+    # intentionally NOT routed through RewardWeightsCfg.
+    "stand_drift": RewardTermCfg(
+      func=smdp.stand_drift_penalty,
+      weight=1.0,
+      params={"deadzone": 0.03, "scale": 50.0, "max_penalty": 5.0},
+    ),
+    "termination_penalty": RewardTermCfg(
+      func=smdp.termination_penalty_flag, weight=-250.0, params={}
+    ),
+    # rise13: waiting-period discipline. Zero unless wait_go_enabled
+    # (runtime guard inside the function). Grace 0.5 s covers the spawn
+    # contact flicker.
+    "early_seat_leave": RewardTermCfg(
+      func=smdp.early_seat_leave_penalty,
+      weight=-2.0,
+      params={"grace_s": 0.5, "support_min": 0.05},
+    ),
     "backward_pitch_angvel": RewardTermCfg(
       func=smdp.backward_pitch_angvel_penalty,
       weight=w.backward_pitch_angvel,
@@ -1443,9 +1511,12 @@ def sync_reward_weights(cfg: SitStandEnvCfg) -> SitStandEnvCfg:
     if term in cfg.rewards:
       cfg.rewards[term].weight = getattr(w, field_name)
   stop_after = cfg.stage != "sit"
+  stop_on_go = bool(getattr(cfg, "sit_rewards_stop_on_go", False))
   for term in ("seat_support", "load_dense", "load_deficit", "sit_progress", "long_sit_progress"):
     if term in cfg.rewards:
-      cfg.rewards[term].params["stop_after_achieved"] = stop_after
+      cfg.rewards[term].params["stop_after_achieved"] = stop_after and (not stop_on_go)
+      if stop_on_go:
+        cfg.rewards[term].params["stop_after_go"] = True
   if "seat_support" in cfg.rewards:
     cfg.rewards["seat_support"].params["require_sit_ok"] = bool(
       cfg.support_reward_require_sit_ok
@@ -1631,6 +1702,23 @@ def sync_reward_weights(cfg: SitStandEnvCfg) -> SitStandEnvCfg:
     if hasattr(act, "target_cap_enabled"):
       act.target_cap_enabled = bool(tc.enabled)
       act.target_cap_margin = float(tc.soft_margin)
+  if getattr(cfg, "stage", "") == "rise_a" and getattr(
+    cfg, "stand_final_bias_enabled", True
+  ):
+    # 2026-12-22 实验结论: static gravity-compensation bias baked into
+    # the STAND_FINAL reference table (residual-equivalent, deployment-legal).
+    # Canonical values = per-joint median of clamped static settle comps over
+    # the 128-entry stand pool, magnitude-capped (hip 0.5 / knee 0.35 /
+    # ankle 0.12 so the ankle static margin stays >= 0.19 rad).
+    cfg.stand_final_ref_bias = {
+      "left_hip_pitch_joint": 0.5,
+      "right_hip_pitch_joint": 0.5,
+      "left_knee_joint": -0.35,
+      "right_knee_joint": -0.35,
+      "left_ankle_pitch_joint": 0.12,
+      "right_ankle_pitch_joint": 0.12,
+    }
+    cfg.stand_final_bias_blend_s = 0.25
   return cfg
 
 
@@ -1678,6 +1766,10 @@ def sync_obs_extras(cfg: SitStandEnvCfg) -> SitStandEnvCfg:
     group.terms = _make_obs_terms(cfg.thresholds, critic=critic, extras=True)
     if getattr(cfg, "stage", "") == "rise_a":
       group.terms["rise_u"] = ObservationTermCfg(func=smdp.rise_u, params={})
+    if bool(getattr(cfg, "wait_go_enabled", False)):
+      # rise13: release signal; appended AFTER rise_u so it is the LAST
+      # obs column (hot-start expansion zero-pads the last columns).
+      group.terms["go_signal"] = ObservationTermCfg(func=smdp.go_signal, params={})
     if getattr(cfg, "stage", "") == "rise15" and "phase_progress" in group.terms:
       # Keep the trained 1.0 s saturation of the phase_progress feature even
       # though the state machine waits 15 s before allowing the rise.
