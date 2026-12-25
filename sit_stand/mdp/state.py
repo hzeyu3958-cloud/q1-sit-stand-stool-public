@@ -102,6 +102,7 @@ class SitStandState:
   # ---- rise13 wait-gate (2026-12-23) ------------------------------------
   go: torch.Tensor                  # [B] bool release signal (ref clock starts at go)
   go_frames: torch.Tensor           # [B] long release time in control frames
+  sf_hist: torch.Tensor             # [B,5] bool, causal last-5 (support_frac>=min) buffer
   snap_seated_joint_pos: torch.Tensor  # [B,nJ] env's own seated pose (wait ref anchor)
   snap_seat_local: torch.Tensor        # [B,3] env's own seated pelvis local
 
@@ -178,6 +179,7 @@ def get_state(env) -> SitStandState:
     stand_anchor_xy=torch.zeros(b, 2, dtype=torch.float32, device=dev),
     go=torch.ones(b, dtype=torch.bool, device=dev),
     go_frames=torch.zeros(b, dtype=torch.long, device=dev),
+    sf_hist=torch.zeros(b, 5, dtype=torch.bool, device=dev),
     snap_seated_joint_pos=seated_init.clone(),
     snap_seat_local=torch.zeros(b, 3, dtype=torch.float32, device=dev),
   )
@@ -218,6 +220,7 @@ def reset_state(
   st.time_frames[env_ids] = 0
   st.rise_frames[env_ids] = 0
   st.long_sit_frames[env_ids] = 0
+  st.sf_hist[env_ids] = False
   st.long_sit_max_frames[env_ids] = 0
   st.long_sit_1s_time[env_ids] = -1.0
   st.long_sit_15s_time[env_ids] = -1.0
@@ -321,6 +324,7 @@ def reset_state(
     st.rise_frames[ids] = int(round(_rise_t / 0.02))
     st.stand_frames[ids] = 0
     st.long_sit_frames[ids] = 0
+    st.sf_hist[ids] = False
     st.unload_frames[ids] = 0
     st.pitch_ema[ids] = 0.0
     st.ref_pitch[ids] = 0.0
@@ -605,9 +609,15 @@ def _raw_metrics(env) -> dict[str, torch.Tensor]:
 
   # Effective weight bearing: upward support force >= fraction of robot weight,
   # raw contact present, no forbidden contact and penetration within limit.
+  # Causal 5-frame majority filter on the support_frac threshold
+  # (记录 2026-12-25): same as offline support_ok_filtered():
+  # sum over current frame + previous 4 frames of (support_frac>=min) > 2.
+  # Buffer is maintained in _step_phase_machine (once per control step) and
+  # cleared per env in reset_state.
+  _sf_filt = st.sf_hist.sum(dim=-1) >= 3
   support_ok = (
     seat_contact
-    & (support_frac >= th.support_frac_min)
+    & _sf_filt
     & ~forbidden_torso
     & ~forbidden_leg
     & (seat_penetration <= th.max_seat_penetration)
@@ -781,6 +791,25 @@ def _step_phase_machine(env, ids: torch.Tensor) -> None:
   dev = env.device
   act = torch.zeros(b, dtype=torch.bool, device=dev)
   act[ids] = True
+
+  # Causal 5-frame majority filter on the support_frac threshold (once per
+  # control step): shift each env's buffer with this step's raw value and
+  # rebuild support_ok/sit_ok in m so the whole phase machine & metrics use
+  # the filtered definition.
+  _sf_ok = m["support_frac"] >= float(th.support_frac_min)
+  _hist_new = torch.cat([st.sf_hist[:, 1:], _sf_ok.unsqueeze(-1)], dim=-1)
+  st.sf_hist = torch.where(act.unsqueeze(-1), _hist_new, st.sf_hist)
+  _sf_filt = st.sf_hist.sum(dim=-1) >= 3
+  m["support_ok"] = (
+    m["seat_contact"] & _sf_filt
+    & ~m["forbidden_torso_contact"] & ~m["forbidden_leg_contact"]
+    & (m["seat_penetration"] <= float(th.max_seat_penetration))
+  )
+  m["sit_ok"] = (
+    m["support_ok"] & m["both_feet"]
+    & (m["torso_tilt"] < float(th.sit_tilt_max))
+    & (m["dxy"] < float(th.sit_xy_max))
+  )
 
   hold_sit = max(1, int(round(th.sit_hold_time / dt)))
   hold_stand = max(1, int(round(th.stand_hold_time / dt)))
@@ -1670,6 +1699,7 @@ def reset_sit_stand(
     st.phase_time[_clock_ids] = snap_used["phase_time"]
     st.phase_frames[_clock_ids] = torch.clamp((snap_used["phase_time"] / 0.02).long(), 0, 1000)
     st.sit_frames[_clock_ids] = snap_used["sit_frames"].long()
+    st.sf_hist[_clock_ids] = False
     if _wg_on:
       st.long_sit_frames[_clock_ids] = 0
       st.long_sit_max_frames[_clock_ids] = 0
@@ -1746,8 +1776,21 @@ def reset_sit_stand(
           _shape = (int(_cb._max_len), int(env.num_envs)) + tuple(_b.shape[2:])
           if _cb._buffer is None or tuple(_cb._buffer.shape) != _shape:
             _cb._buffer = torch.zeros(_shape, device=dev, dtype=_b.dtype)
-          _cb._buffer[:, _clock_ids] = _b.permute(1, 0, 2)
-          _cb._pointer = int(round(float(snap_used[_k + "_ptr"][0])))
+          # Align per-slot circular history to the current global pointer:
+          # pool slots were sampled at different pointers while CircularBuffer
+          # keeps ONE scalar pointer for the whole batch.  B_new[j] =
+          # B_orig[(j + p_slot - p_global) mod L].
+          _p_slot = snap_used[_k + "_ptr"].to(dev).long()
+          _g = int(getattr(_cb, "_pointer", -1) or -1)
+          if _g < 0:
+            _g = 0
+          _L = int(_cb._max_len)
+          _ar = torch.arange(_L, device=dev)
+          _gidx = (_ar.unsqueeze(0) + _p_slot.unsqueeze(1) - _g) % _L
+          _b_al = torch.gather(_b, 1, _gidx.unsqueeze(-1).expand(-1, -1, _b.shape[-1]))
+          _cb._buffer[:, _clock_ids] = _b_al.permute(1, 0, 2)
+          if int(getattr(_cb, "_pointer", -1)) < 0:
+            _cb._pointer = _g
           _cb._num_pushes[_clock_ids] = snap_used[_k + "_num_pushes"].to(dev).long()
           _db._current_lags[_clock_ids] = snap_used[_k + "_lags"].to(dev).long()
           _db._step_count[_clock_ids] = snap_used[_k + "_step_count"].to(dev).long()

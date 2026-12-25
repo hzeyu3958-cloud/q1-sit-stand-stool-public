@@ -69,9 +69,23 @@ class TrainConfig:
   std_floor_enabled: bool = False
   """Clamp policy std per joint (0.35 for hip_pitch/knee/ankle_pitch, 0.20 otherwise)."""
   actor_freeze_iters: int = 0
+  freeze_actor_obs_normalizer: bool = False
+  """If True: permanently freeze the actor obs normalizer after resume (no online mean/std updates)."""
   load_optimizer: bool = True
   lr_force: float = 0.0
   """If >0: after load, force fixed-schedule LR to this value (E)."""
+  dual_prefix: bool = False
+  """If True: m399 sits live before go, trained policy acts only post-go; pre-go samples masked out of PPO."""
+  dual_go_min_s: float = 2.0
+  """dual_prefix: minimum go time in seconds of continuous filtered sit_ok."""
+  dual_go_max_s: float = 18.0
+  """dual_prefix: maximum go time in seconds of continuous filtered sit_ok."""
+  dual_post_go_s: float = 10.0
+  """dual_prefix: fixed episode duration in seconds after go."""
+  dual_m399_ckpt: str = ""
+  """dual_prefix: path of the m399 policy checkpoint (informational; loader uses the sit-stage default)."""
+  dual_verbose: bool = True
+  """dual_prefix: print post-go sample counts each computation."""
   """If False, resume loads actor/critic but not optimizer state."""
   """Freeze actor (including std) for the first N iterations to warm the critic."""
   """If > 0, overwrite the loaded policy Gaussian std_param with this value
@@ -248,6 +262,7 @@ def _apply_std_floor_and_freeze(cfg: TrainConfig, env, runner, log_dir: Path) ->
     param.clamp_(min=lo)
 
   freeze_n = int(cfg.actor_freeze_iters)
+  freeze_norm = bool(getattr(cfg, "freeze_actor_obs_normalizer", False))
   state = {"n": 0, "frozen": False}
   orig_schedule = getattr(alg, "schedule", "adaptive")
   orig_lr = float(getattr(alg, "learning_rate", 0.0))
@@ -269,12 +284,31 @@ def _apply_std_floor_and_freeze(cfg: TrainConfig, env, runner, log_dir: Path) ->
     for g in alg.optimizer.param_groups:
       g["lr"] = orig_lr
     if orig_update_norm is not None:
-      actor.update_normalization = orig_update_norm
+      if freeze_norm:
+        actor.update_normalization = lambda *a, **k: None
+      else:
+        actor.update_normalization = orig_update_norm
     state["frozen"] = False
 
   actor_snapshot = {k: v.detach().clone() for k, v in actor.state_dict().items()} if freeze_n > 0 else None
   if freeze_n > 0:
     _freeze()
+  elif freeze_norm and orig_update_norm is not None:
+    actor.update_normalization = lambda *a, **k: None
+
+  def _norm_snapshot():
+    sd = actor.state_dict()
+    out = {}
+    for key in ("obs_normalizer.count", "obs_normalizer._mean", "obs_normalizer._std"):
+      if key in sd:
+        t = sd[key].detach().float()
+        if t.numel() == 1:
+          out[key] = float(t.item())
+        else:
+          out[key] = t.clone().cpu().tolist()
+    return out
+
+  norm_snapshot = _norm_snapshot() if (freeze_norm or freeze_n > 0) else None
   orig_update = alg.update
 
   def update_and_clamp(*a, **k):
@@ -294,15 +328,18 @@ def _apply_std_floor_and_freeze(cfg: TrainConfig, env, runner, log_dir: Path) ->
   info = {
     "std_floor_enabled": bool(cfg.std_floor_enabled),
     "actor_freeze_iters": freeze_n,
+    "freeze_actor_obs_normalizer": freeze_norm,
     "joint_names": names,
     "leg_dims": leg.cpu().tolist(),
     "std_floor": floor.cpu().tolist(),
     "std_before": [float(v) for v in param.detach().flatten().cpu()],
   }
+  if norm_snapshot is not None:
+    info["actor_norm_before"] = norm_snapshot
   (log_dir / "params" / "std_floor.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
   print(
     f"[INFO] std floor enabled: leg={int(leg.sum())} dims @0.35, others @0.20; "
-    f"actor freeze={freeze_n} iters"
+    f"actor freeze={freeze_n} iters; actor_obs_normalizer_frozen={freeze_norm}"
   )
 
 
@@ -380,6 +417,16 @@ def run_train(task_id: str, cfg: TrainConfig, log_dir: Path) -> None:
   env = ManagerBasedRlEnv(cfg=cfg.env, device=device, render_mode=None)
   env_wrapped = RslRlVecEnvWrapper(env, clip_actions=cfg.agent.clip_actions)
 
+  if bool(getattr(cfg, "dual_prefix", False)):
+    from sit_stand.dual_prefix import DualPrefixEnv, load_m399_policy as _load_m399
+    _p399 = _load_m399(device)
+    env_wrapped = DualPrefixEnv(
+      env_wrapped, _p399, device,
+      go_min_s=float(cfg.dual_go_min_s), go_max_s=float(cfg.dual_go_max_s),
+      post_go_s=float(cfg.dual_post_go_s),
+    )
+    print(f"[INFO] dual_prefix active: m399 live prefix, go U({cfg.dual_go_min_s},{cfg.dual_go_max_s})s of continuous filtered sit, post-go {cfg.dual_post_go_s}s")
+
   runner_cls = load_runner_cls(task_id) or MjlabOnPolicyRunner
   runner = runner_cls(env_wrapped, asdict(cfg.agent), str(log_dir), device)
 
@@ -412,7 +459,11 @@ def run_train(task_id: str, cfg: TrainConfig, log_dir: Path) -> None:
     _record_restore_state(log_dir, str(resume_path), runner)
     if float(getattr(cfg, "std_override", 0.0)) > 0.0:
       _apply_std_override(float(cfg.std_override), runner, log_dir)
-    if bool(getattr(cfg, "std_floor_enabled", False)) or int(getattr(cfg, "actor_freeze_iters", 0)) > 0:
+    if (
+      bool(getattr(cfg, "std_floor_enabled", False))
+      or int(getattr(cfg, "actor_freeze_iters", 0)) > 0
+      or bool(getattr(cfg, "freeze_actor_obs_normalizer", False))
+    ):
       _apply_std_floor_and_freeze(cfg, env, runner, log_dir)
 
   dump_yaml(log_dir / "params" / "env.yaml", asdict(cfg.env))
@@ -455,6 +506,11 @@ def run_train(task_id: str, cfg: TrainConfig, log_dir: Path) -> None:
       return res
 
     runner.logger.log = _log_and_save_completed
+
+  if bool(getattr(cfg, "dual_prefix", False)):
+    from sit_stand.dual_prefix import patch_masked_ppo
+    patch_masked_ppo(runner.alg, verbose=bool(getattr(cfg, "dual_verbose", True)))
+    print("[INFO] dual_prefix: masked PPO (post-go only samples in loss)")
 
   # init_at_random_ep_len=False: phase timers start from zero for every env.
   runner.learn(
