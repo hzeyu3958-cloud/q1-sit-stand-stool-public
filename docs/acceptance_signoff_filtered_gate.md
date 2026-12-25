@@ -37,6 +37,22 @@
      - 固定 lag 0–8：两模型均 **20/20**；`lag9` iter60 20 / iter70 **17**；`lag10` iter60 **11** / iter70 **4**。
    - 选择：**iter70（`model_1314`）**。在到达的档位上 iter70 平均通过率 95.4% vs iter60 94.6%；且低于 16/20 的档位只有 1 个（lag10 4/20），iter60 有 2 个（stool_z -1 cm 8/20、lag10 11/20）。**遗留风险**：iter70 在高延迟 lag9/10 明显更弱（lag10 仅 4/20），后续需针对高延迟补强。
    - 说明：扰动扫描中 20 局/档的样本量有限，仅用于两候选模型相对选型；不能替代完整验收或真机验证。
+7. **起身后站立稳定性补充（`model_1314`，seed5 64 局，滤波口径，`q13_stand_stability_diag.json`）**：
+   - 帧占比：go 后全程 `stand_ok` **80.0%**；进入 STAND_FINAL 阶段后 **92.9%**；达到 success 后 **95.2%**。
+   - STAND_FINAL 内 `stand_ok` 断因：共 1495 次中断，其中 **1494 次（99.9%）为 `foot_load_only`**（仅单脚/双脚承重低于 30% 体重阈值），仅 1 次 `foot_lift`（1 帧）；**没有** tilt 超限、高度不足、座面接触或 forbidden 接触导致的断点。
+   - 每次断帧数：中位 **1 帧（0.02 s）**，P90 3 帧（0.06 s），最大 10 帧（0.2 s），均值 1.73 帧；1 帧 828 次、2 帧 444 次、3 帧 136 次、≥4 帧 87 次。
+   - 姿态实际幅度：STAND_FINAL 内单局最大 `torso_tilt` 中位 **0.112 rad**（最大 0.129 rad，阈值 0.35）；`pelvis_z` 0.389–0.419 m（站立阈值 0.389 m）；脚力断点帧的最小脚承重中位 0.253（阈值 0.30）。
+   - 结论：**姿态上没有倾角超限/抬脚/离座的真晃动；最长连续 `stand_ok` 中位只有 1.8 s 是脚力阈值反复闪断造成，不能写成“起身后长期站稳”**。整段视频复核（`render_DP1b/model_1314_s{5,6,7}.mp4`）为起身后稳定站立、无明显晃动或摔倒。
+8. **凳子摆放容差分解（`q13_sit_decomp.json`，seed5 每档 20 局，固定摩擦 0.65、固定 lag 3）**：
+   - 标称：`seat_contact` 94.1%、`support_ok` 93.9%、`dxy` 中位 0.085（超 0.10 仅 0.1% 坐姿帧）、最长连续 `sit_ok` 28.18 s。
+   - `stool_dx = -0.02 m`：**物理上坐得住**——`seat_contact` 94.1%、`support_ok` 93.1%、`tilt_ok` 100%、`both_feet` 100%、`support_frac` 中位 0.333；但 `dxy` 中位 **0.118**，100% 坐姿帧超过 `sit_xy_max=0.10`，导致 `sit_ok` 恒为 0、最长连续 `sit_ok` 0 s、无法交接。视频 `render_disturb/model_1314_stool_dx_-0.02.mp4` 确认 30 s 内一直坐在凳上。
+   - `stool_z = +0.01 m`：同样**物理上坐得住**——`seat_contact` 94.3%、`support_ok` 94.1%、`tilt_ok` 100%、`both_feet` 100%、`support_frac` 中位 0.471；但 `dxy` 中位 **0.110**，100% 坐姿帧超过 0.10，`sit_ok` 恒为 0。视频 `render_disturb/model_1314_stool_z_+0.01.mp4` 确认一直坐在凳上。
+   - 结论：这两档 `0/20` 是 **`dxy` 几何判据越线，不是坐不下/坐不稳**；实机最大风险仍是凳子摆放容差（比 lag 更要紧）。若后续训练，方向应是 m399 加凳子位置/高度随机化（不是从 `model_1314` 热启）；m399 观测里已有 `seat_rel_pos`/`ref_error` 等凳子相对几何项，但实机必须能测到凳子位姿（固定工装/视觉标记等），否则随机化不可观测、效果有限。
+9. **观测实机可得性核对（actor 94 维 / DP1b 96 维）**：
+   - 编码器/IMU 可得：`joint_pos`、`joint_vel`、`projected_gravity`、`base_ang_vel`、`torso_tilt`、`base_height_rel`（需由运动学/IMU 估计骨盆高度）、`actions`、`phase_progress`、`torso_pitch_margin`、`pitch_ema_trend`。
+   - 需要额外硬件/估计：`left/right_foot_contact`、`left/right_foot_load`（足底接触/力传感器或基于电流/力矩估计）；`seat_contact`（含 `penetration_norm`，实机接触深度不可直接测，需替代估计）、`seat_support`（座面压力/力传感器）；`seat_rel_pos`、`ref_error`（需要凳子相对机器人位姿，固定摆放或凳子定位）。
+   - 结论：`foot_load` 等并非编码器/IMU 直接可得；上实机前必须确认足底力/接触、座面压力/力、凳子位姿这三类感知是否具备或可估计。
+   - lag：先实测实机控制延迟并换算到 lag 档位；到不了 9–10 档则暂不训 lag10。
 
 ## 审阅意见（不代签）
 

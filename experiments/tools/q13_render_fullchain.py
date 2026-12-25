@@ -29,7 +29,9 @@ from q13_fullchain_baseline import build_cfg, load_m399_policy, SEQ_S, CK1245
 
 
 def main(seed: int = 5, episode_length_s: float = 30.0, out: str = "",
-         rise_ckpt: str = "", frame_every: int = 2, support_filter: bool = True):
+         rise_ckpt: str = "", frame_every: int = 2, support_filter: bool = True,
+         stool_dx: float = 0.0, stool_z: float = 0.0, friction: float = -1.0,
+         lag: int = -1):
     device = "cuda:0"
     _stmod.SUPPORT_FILTER_ENABLED = bool(support_filter)
     torch.manual_seed(int(seed))
@@ -43,6 +45,17 @@ def main(seed: int = 5, episode_length_s: float = 30.0, out: str = "",
     runner2 = MjlabOnPolicyRunner(wr, asdict(load_rl_cfg("Q1-SitStand-Stool-v0")), str(tmp), device)
     runner2.load(rise_ckpt if rise_ckpt else CK1245)
     p2 = runner2.alg.get_policy(); p2.eval()
+    if stool_dx != 0.0 or stool_z != 0.0 or friction >= 0.0 or lag >= 0:
+        rc = env.event_manager.get_term_cfg("reset_sit_stand")
+        rc.params["stool_dx"] = (float(stool_dx),) * 2
+        rc.params["stool_dy"] = (0.0, 0.0)
+        rc.params["stool_z"] = (float(stool_z),) * 2
+        if friction >= 0.0:
+            fc = env.event_manager.get_term_cfg("seat_friction")
+            fc.params["ranges"] = (float(friction),) * 2
+        if lag >= 0:
+            from q13_batch_probe import fix_lag
+            fix_lag(env, int(lag))
 
     obs, _ = wr.reset()
     st = get_state(env)
@@ -125,6 +138,7 @@ def main(seed: int = 5, episode_length_s: float = 30.0, out: str = "",
     summary = {
         "checkpoint": rise_ckpt, "video": out, "seed": seed,
         "support_filter": bool(support_filter),
+        "stool_dx": stool_dx, "stool_z": stool_z, "friction": friction, "lag": lag,
         "frames": len(frames), "fps": fps,
         "duration_s": round(len(frames) * frame_every * dt, 2),
         "handoff_t": handoff_t, "success_t": success_t,
