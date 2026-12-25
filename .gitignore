@@ -5,6 +5,8 @@ rsl_rl/
 onnx_export/
 $D/
 *.pt
+# Explicitly versioned checkpoints needed to reproduce the archived full-chain results
+!archive/**/*.pt
 *.mp4
 *.miora
 *.png

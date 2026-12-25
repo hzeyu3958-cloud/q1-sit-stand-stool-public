@@ -1,7 +1,9 @@
 # 关键检查点与已确认指标
 
-> 检查点、原始日志、逐帧 CSV/JSON **不在 git 里**，保存在训练机
+> 中间检查点、原始日志、逐帧 CSV/JSON **不在 git 里**，保存在训练机
 > `/root/q1-training/q1-sit-stand-stool/`（下表中路径相对该目录）。
+> **例外**：完整链路复现所需的 `model_1314.pt`（起身）与 `model_399.pt`（坐姿 `s1y_long`）
+> 已连同 `params/env.yaml` 入库到 `archive/`，详见首页 README。
 > 评测请用原始路径（同级必须有 `params/env.yaml`）；表中“20 回合确认”均为 seed 123、20 s 回合 / 15 s 目标、`--no-frame-log`。
 > 6 回合快速筛选为 seed 42，存在 ±1–2 回合噪声，仅用于筛选。
 

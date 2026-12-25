@@ -4,7 +4,9 @@ Selected rise policy after filtered-gate + disturbance sweep.
 
 ## Files
 
-- `model_1314.pt` — actor/critic checkpoint (sha256 in `model_1314.sha256`).
+- `model_1314.pt` — actor/critic checkpoint (sha256 in `model_1314.sha256`,
+  `04508191755a7d96b7669dd3edc439e784a6e7db27dd7c9f9f4985cd56cf02ae`, verified against
+  the training machine archive; versioned via the `!archive/**/*.pt` whitelist in `.gitignore`).
 - `params/env.yaml` — **required** alongside the checkpoint (single-`.pt` copies
   previously produced invalid 0/20 results because the env/reward/threshold
   config was missing).
@@ -14,6 +16,8 @@ Selected rise policy after filtered-gate + disturbance sweep.
   - `q13_DP1b_iter70_s7_n128.json`: seed7, 128 episodes, filtered gate → 128/128.
   - `q13_DP1b_iter70_s42_n20.json` / `..._s123_n20.json`: acceptance seeds → 20/20 each.
   - `..._UNFILTERED.json`: original (no 5-frame filter) gate → seed42 18/20, seed123 20/20.
+    **The causal 5-frame majority filter is NOT signed off yet; quote 18/20 (seed42, raw gate)
+    together with the 20/20 filtered numbers and the limitations in the signoff doc.**
   - `q13_DP1b_iter70_s5_n64_succverify.json`: success verification
     (final stand_ok 62/64, left seat 64/64, post-go longest stand_ok min 1.22 s /
     median 1.87 s / max 6.96 s; hold requirement 0.8 s).
@@ -40,3 +44,6 @@ Selected rise policy after filtered-gate + disturbance sweep.
 - Loading: use the full run directory or this archive directory with both
   `model_1314.pt` and `params/env.yaml` present (e.g.
   `experiments/tools/q13_fullchain_baseline.py --rise-ckpt <path>/model_1314.pt`).
+  The full chain also needs the sitting policy in `../m399_sit_2026-12-21/`;
+  full criteria, raw-vs-filtered comparison and limitations are in
+  `docs/acceptance_signoff_filtered_gate.md`.

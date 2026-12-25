@@ -1,51 +1,108 @@
-# Q1 坐凳站起 · 阶段一「长时间坐稳」（Q1-SitStand-Stool）
+# Q1 坐凳站起 · 完整链路与阶段一验收（Q1-SitStand-Stool）
 
-基于 **mjlab（MuJoCo Warp）+ RSL-RL PPO** 的 Q1 人形机器人坐凳任务训练工程。
-本仓库聚焦**阶段一验收**：**20 秒回合内连续坐稳 ≥ 15 秒、跑满回合、末帧仍坐稳、全程无失败终止**。
+基于 **mjlab（MuJoCo Warp）+ RSL-RL PPO** 的 Q1 人形机器人坐凳站起工程。
+固定验收流程：**坐稳 15 s → 起身 → 站稳 0.8 s**（30 s 回合口径，双 seed 42 / 123 各 20 局，≥ 16/20；
+官方脚本 `scripts/evaluate_sit_stand.py`）。阶段一（仅坐稳）的判据与配置见 [`docs/开发说明.md`](docs/开发说明.md)。
 
-> 当前状态（2026-12-21）
-> - 最佳水平：独立复评（20 回合，seed 123）约 **50% 通过**（R1 `model_2280` 10/20；旧参考 P2 `model_2160` 9/20），
->   中位最长连续坐稳 ≈ 17.3 s，最长 ≈ 18.5 s。**阶段一验收尚未稳定达成**。
-> - 6 回合快速筛选（seed 42）噪声很大（同一检查点不同进程测出 5/6、3/6、4/6），只能筛选用，不能作为结论。
-> - 2026-12-21 起改走**从零训练线**（`experiments/optimizers/stage1t_scratch.py`）：
->   γ=0.995、30 s 训练回合、实测对称参考、扩展观测（`obs_extras`）、腕-凳间距稠密惩罚。
->   首段 150 轮闸门未过（0/6，0.76 s 左肩 roll 软限位，已停下排查）。进展见 `docs/EXPERIMENTS.md` 与 `logs/stage1t/progress.log`。
+> **结果必须连同口径一起引用。** 因果 5 帧多数滤波判定口径**尚未签字**（签字单：
+> [`docs/acceptance_signoff_filtered_gate.md`](docs/acceptance_signoff_filtered_gate.md)），
+> 因此下面同时列出滤波口径与原始口径的数字及已知局限，不得只留 100%。
 
-## 验收判据（固定，不随实验修改）
+## 当前最佳归档（2026-12-25）
 
-| 项 | 要求 |
-|---|---|
-| 评测设置 | 20 s 回合（50 Hz 控制，decimation 10 × 0.002 s 物理步）、名义布局、无观测噪声 |
-| 连续坐稳 | `sit_ok` 连续 ≥ 15 s（3000 帧附近边界有单测） |
-| `sit_ok` 定义 | 座面有效承重 `support_frac ≥ 0.20`、双脚着地、躯干倾角 < 0.45 rad、骨盆水平偏差 `dxy < 0.10 m`、无禁止接触、座面穿透 ≤ 0.06 m |
-| 回合 | 跑满 20 s |
-| 末帧 | 末帧仍满足 `sit_ok` |
-| 终止 | 全程无失败终止（tilt / forbidden / soft limit / penetration / non-finite） |
+| 角色 | 权重 | 说明 |
+|---|---|---|
+| 起身策略 | [`archive/DP1b_iter70_2026-12-25/model_1314.pt`](archive/DP1b_iter70_2026-12-25/model_1314.pt) | DP1b iter70，冻结 actor obs normalizer；同级 `params/env.yaml`、`model_1314.sha256` 与 7 份评测 JSON 齐全 |
+| 坐姿策略（完整链路前半段） | [`archive/m399_sit_2026-12-21/model_399.pt`](archive/m399_sit_2026-12-21/model_399.pt) | Y 轮从零训练 400 iter；同级 `params/env.yaml`、`params/agent.yaml`、`model_399.sha256` |
 
-验收判据定义在 `sit_stand/config.py` 的 `ThresholdsCfg` 与 `sit_stand/mdp/state.py` 的 `episode_passed_long`，**不要通过改判据来“通过”**。
+两个权重均以 `.gitignore` 的 `!archive/**/*.pt` 白名单显式入库，SHA256 与训练机一致。
+**评测必须用检查点的原始目录（同级要有 `params/env.yaml`）**；单独拷贝 `.pt` 会丢训练配置并产生假的 0/20。
+
+## 验收结果（含口径与局限）
+
+### 1. 滤波口径（因果 5 帧多数滤波，**待签字**）
+
+`support_ok` / `sit_ok` / 状态机 / `long_sit_frames` 使用当前帧及之前 4 帧共 5 帧中 ≥3 帧
+`support_frac >= threshold` 判定；仅改变判定，不改变物理动力学、动作输出与奖励物理量。
+在线滤波与离线重算逐帧一致率 **1.000000**（90051 帧）。
+
+- `model_1314` 完整链路（到站立保持 0.8 s）：seed42 **20/20**、seed123 **20/20**；
+  扩展评测 seed7 128/128、seed5 64/64（均 ≥16/20）。
+- 成功复核（`model_1314`，seed5 64 局）：末帧 `stand_ok` **62/64 = 96.9%**、
+  末帧已离座 **64/64 = 100%**；go 后最长连续 `stand_ok` 最小 1.22 s / 中位 1.87 s / 最大 6.96 s（门槛 0.8 s）。
+  全部局均以 `time_out` 终止，但并非“只靠没终止”：均实际起身、离座并达到 0.8 s 站立保持。
+
+### 2. 原始口径（无 5 帧滤波，`--no-support-filter`，与滤波口径并列留档）
+
+- `model_1314`：seed42 **18/20 = 90%**（2 局失败均为 go 后站不稳，最长连续 `stand_ok` 仅 0.48 / 0.56 s < 0.8 s；
+  到达仍为 20/20，交接时间 16.80–27.28 s）、seed123 **20/20 = 100%**（到达 20/20，交接 16.80–24.26 s）。
+- 基线（m399 实时坐 → `model_1245_go`）：原口径到达 **18/64**，滤波口径 **64/64**。
+- 两粒验收种子在原口径下也都 ≥16/20，但 seed42 从 100% 降到 90%，且失败来自起身后站不稳而非等待判定；
+  **签字方需知悉“通过”对滤波口径有依赖**。原始 JSON 见
+  [`archive/DP1b_iter70_2026-12-25/results/*_UNFILTERED.json`](archive/DP1b_iter70_2026-12-25/results/)。
+
+### 3. 已知局限（必须与上述数字一起引用）
+
+1. **100% 是标称 / 准标称条件**：凳子位置、高度、机器人初态、观测噪声固定为零；座面摩擦仍每局随机 0.5–0.8、
+   执行器延迟仍随机，不代表抗扰动能力。
+2. **交接时刻高度集中**：seed5 64 局 16.82–16.98 s、seed7 128 局 16.82–18.46 s，128 局接近同一局重复多次。
+3. **训练曲线方差大**：iter10..100 为 47, 23, 56, 51, 47, 64, 64, 54, 47, 17（/64），单档成绩余量可能很薄。
+4. **不可写成“起身后长期站稳”**：STAND_FINAL 内 `stand_ok` 断因 **99.9%（1494/1495）为 `foot_load_only`**
+   （脚承重低于 30% 体重阈值反复闪断，中位 1 帧），姿态上没有倾角超限、抬脚、离座的真晃动；
+   go 后最长连续 `stand_ok` 中位仅 1.8 s。
+5. **凳子摆放容差是实机最大风险**：`stool_dx = -0.02 m` 与 `stool_z = +0.01 m` 两档 arrival **0/20**，
+   原因是 m399 坐姿段的 `dxy` 几何判据（0.10 m）越线，物理上仍坐得住（视频复核确认）；
+   高延迟 `lag9` 17/20、`lag10` 4/20 为遗留风险。扰动扫描选型见签字单第 6 条。
+6. **实机感知与机械负载未验证**：`foot_load`、`seat_support`、`seat_rel_pos` 不是编码器 / IMU 直接可得；
+   坐姿 `support_frac` 中位 0.42、P10 0.31，腿仍承担约六成体重，上实机前须补测膝 / 髋持续力矩与温升。
+7. **滤波口径待正式签字**：签字单第 11 条明确需任务下达人 / 项目负责人签字，审阅方不得代签。
+
+完整判据对照、扰动扫描、凳子容差分解与实机可得性核对见
+[`docs/acceptance_signoff_filtered_gate.md`](docs/acceptance_signoff_filtered_gate.md)。
+
+## 复现（WSL 训练机）
+
+```bash
+PY=/root/miniconda3/envs/q1-train/bin/python
+cd /root/q1-training/q1-sit-stand-stool
+
+# 单元测试（无需 GPU）
+$PY tests/test_task_and_config.py
+
+# 阶段一坐稳验收（20 s 回合 / 15 s 目标；权重与 params/env.yaml 必须同级）
+$PY -u scripts/evaluate_sit_stand.py \
+  --checkpoint archive/m399_sit_2026-12-21/model_399.pt \
+  --stage sit --episodes 20 --seed 123 --episode-length-s 20.0 --long-target-s 15.0 \
+  --render false --no-frame-log --out-dir eval_outputs/m399_s123
+
+# 完整链路（m399 实时坐 → model_1314 起身；脚本内 CK399 需指向 archive/m399_sit_2026-12-21/model_399.pt）
+$PY -u experiments/tools/q13_fullchain_baseline.py \
+  --seed 42 --episodes 20 \
+  --rise-ckpt archive/DP1b_iter70_2026-12-25/model_1314.pt
+# 原始口径对照：在命令行追加 --support-filter=False
+```
+
+训练与评测不要并行跑（单卡 RTX 5060）。评测不是逐位可复现（同检查点同种子可差 1–2 个回合），
+6 回合筛选只做筛选，结论至少 20 回合并换独立种子在新进程里跑。
 
 ## 目录结构
 
 ```
-sit_stand/              环境实现（任务本体）
-  config.py             全部配置：阈值/参考姿态/奖励权重/观测/事件/终止/PPO 配置
-  reference.py          坐姿参考姿态（矢状面 IK 值 + 侧向/手臂覆盖）与平滑插值
-  robot.py, stool.py    机器人/凳子模型与占位体模修正
-  actions.py            参考关节位置 + 残差动作、肘/踝软限位
-  mdp/
-    state.py            物理指标计算（每步缓存）、阶段状态机、重置与验收辅助
-    rewards.py          奖励/惩罚项
-    observations.py     观测项
-    terminations.py     终止项
-scripts/                训练、评估、回放、导出等入口
-tests/                  静态配置 + 相位机回归测试（`python tests/test_task_and_config.py`，41 项）
+sit_stand/              环境实现（任务本体）：config.py / reference.py / robot.py / stool.py / actions.py / mdp/
+scripts/                训练、评估、回放、导出等入口（evaluate_sit_stand.py 为官方验收脚本）
+tests/                  静态配置 + 相位机回归测试
 configs/                体模修正 / 凳子尺寸参数 yaml
+archive/                复现归档结果所需权重 + params/env.yaml + 评测 JSON（唯一入库的 .pt 目录）
+  DP1b_iter70_2026-12-25/   model_1314.pt（起身）+ 7 份结果 JSON
+  m399_sit_2026-12-21/      model_399.pt（坐姿）+ 训练参数
 experiments/            各轮自动优化驱动脚本、分析工具、计划任务包装脚本（见 experiments/README.md）
 docs/
-  EXPERIMENTS.md        轮次总表：每轮改了什么、从哪出发、得到什么结论
-  CHECKPOINTS.md        关键检查点清单与已确认指标（训练机路径）
-  task_books/           各阶段任务书 / 复核清单
-  handoff/              交接说明
+  开发说明.md                     阶段一（坐稳）时期配置、验收判据、命令与踩坑约定
+  acceptance_signoff_filtered_gate.md  滤波口径签字单（含原始口径对照与全部已知局限）
+  EXPERIMENTS.md                 轮次总表：每轮改了什么、从哪出发、得到什么结论
+  CHECKPOINTS.md                 关键检查点清单与已确认指标（训练机路径）
+  task_books/                    各阶段任务书 / 复核清单
+  handoff/                       交接说明
 pip_freeze.txt          训练环境依赖快照
 ```
 
@@ -53,60 +110,6 @@ pip_freeze.txt          训练环境依赖快照
 
 - WSL2（发行版 `Q1-Train`），conda 环境 `q1-train`，Python 入口 `/root/miniconda3/envs/q1-train/bin/python`
 - GPU：RTX 5060（单卡；训练与评测不要并行跑）
-- 代码权威目录（训练机）：`/root/q1-training/q1-sit-stand-stool`（本仓库）
-- 训练日志 / 检查点 / 评测输出**不入库**：`logs/rsl_rl/q1_sit_stand_stool/<时间>_<run-name>/`、`logs/stage1*/`、`eval_outputs/`
-
-## 常用命令（在仓库根目录、WSL 内执行）
-
-```bash
-PY=/root/miniconda3/envs/q1-train/bin/python
-
-# 单元测试（无需 GPU）
-$PY tests/test_task_and_config.py
-
-# 训练：续训（从某个检查点出发；max-iterations 是“再训多少轮”）
-$PY -u scripts/train_sit_stand.py Q1-SitStand-Stool-v0 \
-  --env.stage=sit --env.scene.num_envs=64 --env.episode-length-s=20.0 \
-  --agent.max-iterations=150 --agent.save-interval=30 --agent.seed=42 \
-  --agent.resume=True --agent.load-run='.*start' --agent.load-checkpoint=model_base.pt \
-  [--env.reward_weights.xxx=... ...]
-
-# 从零训练
-$PY -u scripts/train_sit_stand.py Q1-SitStand-Stool-v0 \
-  --env.stage=sit --env.scene.num_envs=64 --env.episode-length-s=30.0 \
-  --env.obs_extras=True --agent.algorithm.gamma=0.995 \
-  --agent.max-iterations=150 --agent.save-interval=50 --agent.seed=42
-
-# 评测（验收口径：20 s 回合 / 15 s 目标）
-$PY -u scripts/evaluate_sit_stand.py \
-  --checkpoint logs/rsl_rl/q1_sit_stand_stool/<run>/model_xxxx.pt \
-  --stage sit --episodes 20 --seed 123 --episode-length-s 20.0 --long-target-s 15.0 \
-  --render false --no-frame-log --out-dir eval_outputs/<tag>
-```
-
-## 评测约定（踩过的坑，务必遵守）
-
-1. **必须用检查点的原始路径评测**。评测脚本从 `<checkpoint 同级>/params/env.yaml` 读回训练时的参考/阈值/caps/`obs_extras`；
-   单独拷贝 `.pt` 会丢训练配置（脚本现在会直接报错，`--allow-missing-train-config` 慎用）。
-2. **评测不是逐位可复现**（同检查点同种子两次结果可差 1–2 个回合），6 回合筛选只做筛选；
-   结论至少看 20 回合、最好换独立种子（如 123）并在新进程里跑。
-3. 杀优化器/训练进程时：先用 `ps` 找 PID 再 `kill`（别用 `pkill -f`，会误杀自身命令）；同时停掉对应的 Windows 计划任务，否则 15 分钟后会被自动拉起抢 GPU。
-
-## 关键实现要点（读代码前先知道）
-
-- **观测**：默认 90 维（actor）/ 93 维（critic）。`--env.obs_extras=True` 时 actor 94 维 / critic 98 维：
-  追加 `torso_pitch_margin`（有符号躯干俯仰裕度 `(pitch−0.13)/0.10`）、`pitch_ema_trend`（4 s EMA 趋势 `/0.04`）、
-  `left/right_foot_load`（足底法向力/体重）；critic 再加 `time_since_seated`。旧检查点保持 90/93 维可评。
-- **动作**：22 关节位置残差，`target = reference(t) + 0.25 · a`；肘有软上限 cap，踝可选 cap。
-- **足底力**：必须用 `left/right_foot_support`（netforce 传感器）；旧的 `*_foot_contact` 是 `reduce=none, num_slots=1`，只能给接触布尔/计数。
-- **参考姿态**：坐姿骨盆 z=0.267 m、x=0.03 m，矢状面实测对称值 `hip −1.3290 / knee 1.2791 / ankle −0.2400`，
-  手臂 `arm_forward_rad = −0.30`（避免手腕碰凳）。旧 IK 值（按 z=0.33 算）只保留在配置默认值里作追溯。
-- **奖励**：`reward_weights` 集中在 `config.py`，通过 `sync_reward_weights` 下发到各 term；
-  训练专用惩罚项（`seated_drift` / `torso_pitch_floor` / `foot_slip` / `pelvis_yaw` / `foot_drift` /
-  `seat_load_band` / `foot_lr_imbalance` / `wrist_seat_clearance` 等）默认权重 0，由命令行开启。
-
-## 已知不确定与下一步
-
-- 阶段一瓶颈：保持 17–18 s 后末段失稳（旧参考：俯仰慢漂→倾角崩；新参考：脚离地 + 右手腕碰凳面）。
-- 正在验证的路线：从零训练线（见 `docs/EXPERIMENTS.md` 的 T 轮与 `experiments/optimizers/stage1t_scratch.py` 头注释）。
-- 自然度 / 手放膝 / 手臂慢调制属于**阶段一通过之后**的工作，不在当前验收内。
+- 代码权威目录（训练机）：`/root/q1-training/q1-sit-stand-stool`
+- 训练日志 / 中间检查点 / 评测输出**不入库**：`logs/rsl_rl/q1_sit_stand_stool/<时间>_<run-name>/`、
+  `logs/stage1*/`、`eval_outputs/`；仅 `archive/**/*.pt` 通过 `.gitignore` 白名单例外入库。
