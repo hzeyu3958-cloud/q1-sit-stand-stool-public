@@ -132,8 +132,10 @@ def load_m399_policy(device):
     return p1, env1, wr1, r1
 
 
-def main(seed: int = 5, episodes: int = 64, episode_length_s: float = 30.0, out: str = "", rise_ckpt: str = ""):
+def main(seed: int = 5, episodes: int = 64, episode_length_s: float = 30.0, out: str = "", rise_ckpt: str = "", support_filter: bool = True):
     device = "cuda:0"
+    import sit_stand.mdp.state as _stmod
+    _stmod.SUPPORT_FILTER_ENABLED = bool(support_filter)
     # evaluation fixes the RNG (delay lag sampling draws from global torch RNG)
     torch.manual_seed(int(seed))
     torch.cuda.manual_seed_all(int(seed))
@@ -168,6 +170,16 @@ def main(seed: int = 5, episodes: int = 64, episode_length_s: float = 30.0, out:
     handoff_t = [-1.0] * n
     handoff_sit_ok = [False] * n
     handoff_snaps = []
+    # success-verification metrics (post-go continuous stand_ok + final frame)
+    post_stand_run = torch.zeros(n, dtype=torch.long, device=device)
+    post_stand_max = torch.zeros(n, dtype=torch.long, device=device)
+    final_stand_ok = [False] * n
+    final_seat_contact = [True] * n
+    final_left_seat = [False] * n
+    final_stand_frames = [0] * n
+    final_phase = [0] * n
+    final_pelvis_z = [0.0] * n
+    final_t = [-1.0] * n
     tm = env.termination_manager
     tn = list(getattr(tm, "active_terms", None) or [])
     a1_last = torch.zeros(n, 22, device=device)
@@ -184,6 +196,12 @@ def main(seed: int = 5, episodes: int = 64, episode_length_s: float = 30.0, out:
         fresh = dones & ~finished
         st = get_state(env)
         m = compute_metrics(env)
+        _ok = m["stand_ok"].bool()
+        _active = handed & ~finished
+        post_stand_run = torch.where(
+            _active, torch.where(_ok, post_stand_run + 1, torch.zeros_like(post_stand_run)), post_stand_run
+        )
+        post_stand_max = torch.where(_active, torch.maximum(post_stand_max, post_stand_run), post_stand_max)
         cand = (~handed) & (~finished) & (st.long_sit_frames >= seq_frames)
         ids_t = torch.nonzero(cand, as_tuple=False).flatten()
         if ids_t.numel() > 0:
@@ -216,6 +234,14 @@ def main(seed: int = 5, episodes: int = 64, episode_length_s: float = 30.0, out:
             if success_t[i] < 0:
                 success_t[i] = round(t, 2)
         if bool(fresh.any()):
+            for i in torch.nonzero(fresh, as_tuple=False).flatten().tolist():
+                final_stand_ok[i] = bool(m["stand_ok"][i])
+                final_seat_contact[i] = bool(m["seat_contact"][i])
+                final_left_seat[i] = bool(st.left_seat[i])
+                final_stand_frames[i] = int(st.stand_frames[i])
+                final_phase[i] = int(st.phase[i])
+                final_pelvis_z[i] = round(float(m["pelvis_z"][i]), 4)
+                final_t[i] = round(t, 2)
             for nm in tn:
                 try:
                     v = tm.get_term(nm).bool() & fresh
@@ -247,8 +273,36 @@ def main(seed: int = 5, episodes: int = 64, episode_length_s: float = 30.0, out:
             "handoff_sit_ok": handoff_sit_ok[i],
             "success_s": success_t[i], "term_reason": term_reason[i],
             "term_time_s": term_time[i], "RISE_PASS": passed,
+            "post_go_max_stand_ok_frames": int(post_stand_max[i]),
+            "final_stand_ok": final_stand_ok[i],
+            "final_seat_contact": final_seat_contact[i],
+            "final_left_seat": final_left_seat[i],
+            "final_stand_frames": final_stand_frames[i],
+            "final_phase": final_phase[i],
+            "final_pelvis_z": final_pelvis_z[i],
+            "final_t": final_t[i],
         })
     ht = [e["handoff_t"] for e in per if e["reached_handoff"]]
+    handed_per = [e for e in per if e["reached_handoff"]]
+    _msf = [e["post_go_max_stand_ok_frames"] for e in handed_per]
+    _msf_s = [round(v * dt, 3) for v in _msf]
+    succ_verify = {
+        "n_handed": len(handed_per),
+        "final_stand_ok_count": sum(int(e["final_stand_ok"]) for e in handed_per),
+        "final_stand_ok_rate": round(sum(int(e["final_stand_ok"]) for e in handed_per) / max(1, len(handed_per)), 4),
+        "final_left_seat_count": sum(int(e["final_left_seat"]) for e in handed_per),
+        "final_left_seat_rate": round(sum(int(e["final_left_seat"]) for e in handed_per) / max(1, len(handed_per)), 4),
+        "final_seat_contact_false_count": sum(int(not e["final_seat_contact"]) for e in handed_per),
+        "final_seat_contact_false_rate": round(sum(int(not e["final_seat_contact"]) for e in handed_per) / max(1, len(handed_per)), 4),
+        "post_go_max_stand_ok_frames": {"min": int(min(_msf)) if _msf else None,
+                                        "median": float(np.median(_msf)) if _msf else None,
+                                        "max": int(max(_msf)) if _msf else None},
+        "post_go_max_stand_ok_s": {"min": min(_msf_s) if _msf_s else None,
+                                   "median": float(np.median(_msf_s)) if _msf_s else None,
+                                   "max": max(_msf_s) if _msf_s else None},
+        "stand_hold_requirement_s": 0.8,
+        "post_go_max_stand_ok_frames_sorted": sorted(_msf),
+    }
     reasons_handed = Counter(e["term_reason"] for e in per if e["reached_handoff"])
     reasons_not = Counter(e["term_reason"] for e in per if not e["reached_handoff"])
     # handoff check aggregates
@@ -264,6 +318,7 @@ def main(seed: int = 5, episodes: int = 64, episode_length_s: float = 30.0, out:
     }
     res = {
         "seed": seed, "episodes": n, "seq_s": SEQ_S, "episode_length_s": episode_length_s,
+        "support_filter": bool(support_filter),
         "go_col_before": go_col_before, "riseu_col_before": riseu_col_before,
         "handoff_count": n_handed, "arrival_rate": round(n_handed / n, 3),
         "rise_pass_handed": n_rise,
@@ -272,6 +327,7 @@ def main(seed: int = 5, episodes: int = 64, episode_length_s: float = 30.0, out:
         "handoff_t": {"min": min(ht) if ht else None,
                       "median": float(np.median(ht)) if ht else None,
                       "max": max(ht) if ht else None},
+        "success_verification": succ_verify,
         "term_reasons_handed": dict(reasons_handed),
         "term_reasons_not_handed": dict(reasons_not),
         "handoff_checks": hchecks,
@@ -282,7 +338,6 @@ def main(seed: int = 5, episodes: int = 64, episode_length_s: float = 30.0, out:
     Path(outp).parent.mkdir(parents=True, exist_ok=True)
     Path(outp).write_text(json.dumps(res, indent=2), encoding="utf-8")
     print("[fullchain] %s" % json.dumps({k: v for k, v in res.items() if k not in ("per_episode", "handoff_snaps")}))
-
 
 if __name__ == "__main__":
     tyro.cli(main)

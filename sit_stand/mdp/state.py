@@ -40,6 +40,10 @@ from sit_stand.reference import (
   smoothstep,
 )
 
+# Global evaluation toggle: causal 5-frame majority filter on support_frac.
+# Set False before env creation to reproduce the pre-filter (original) gate.
+SUPPORT_FILTER_ENABLED = True
+
 PHASE_STAND_INIT = 0
 PHASE_SQUAT = 1
 PHASE_SIT = 2
@@ -614,7 +618,10 @@ def _raw_metrics(env) -> dict[str, torch.Tensor]:
   # sum over current frame + previous 4 frames of (support_frac>=min) > 2.
   # Buffer is maintained in _step_phase_machine (once per control step) and
   # cleared per env in reset_state.
-  _sf_filt = st.sf_hist.sum(dim=-1) >= 3
+  if SUPPORT_FILTER_ENABLED:
+    _sf_filt = st.sf_hist.sum(dim=-1) >= 3
+  else:
+    _sf_filt = support_frac >= th.support_frac_min
   support_ok = (
     seat_contact
     & _sf_filt
@@ -799,7 +806,10 @@ def _step_phase_machine(env, ids: torch.Tensor) -> None:
   _sf_ok = m["support_frac"] >= float(th.support_frac_min)
   _hist_new = torch.cat([st.sf_hist[:, 1:], _sf_ok.unsqueeze(-1)], dim=-1)
   st.sf_hist = torch.where(act.unsqueeze(-1), _hist_new, st.sf_hist)
-  _sf_filt = st.sf_hist.sum(dim=-1) >= 3
+  if SUPPORT_FILTER_ENABLED:
+    _sf_filt = st.sf_hist.sum(dim=-1) >= 3
+  else:
+    _sf_filt = _sf_ok
   m["support_ok"] = (
     m["seat_contact"] & _sf_filt
     & ~m["forbidden_torso_contact"] & ~m["forbidden_leg_contact"]

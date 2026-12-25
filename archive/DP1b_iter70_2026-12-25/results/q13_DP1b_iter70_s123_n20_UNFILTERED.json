@@ -1,0 +1,740 @@
+{
+  "seed": 123,
+  "episodes": 20,
+  "seq_s": 15.0,
+  "episode_length_s": 30.0,
+  "support_filter": false,
+  "go_col_before": [
+    -1.0,
+    -1.0
+  ],
+  "riseu_col_before": [
+    0.0,
+    0.0
+  ],
+  "handoff_count": 20,
+  "arrival_rate": 1.0,
+  "rise_pass_handed": 20,
+  "rise_rate_of_handed": 1.0,
+  "rise_rate_of_all": 1.0,
+  "handoff_t": {
+    "min": 16.8,
+    "median": 16.85,
+    "max": 24.26
+  },
+  "success_verification": {
+    "n_handed": 20,
+    "final_stand_ok_count": 20,
+    "final_stand_ok_rate": 1.0,
+    "final_left_seat_count": 20,
+    "final_left_seat_rate": 1.0,
+    "final_seat_contact_false_count": 20,
+    "final_seat_contact_false_rate": 1.0,
+    "post_go_max_stand_ok_frames": {
+      "min": 42,
+      "median": 93.5,
+      "max": 369
+    },
+    "post_go_max_stand_ok_s": {
+      "min": 0.84,
+      "median": 1.87,
+      "max": 7.38
+    },
+    "stand_hold_requirement_s": 0.8,
+    "post_go_max_stand_ok_frames_sorted": [
+      42,
+      54,
+      56,
+      73,
+      75,
+      79,
+      81,
+      88,
+      88,
+      92,
+      95,
+      101,
+      102,
+      107,
+      110,
+      110,
+      113,
+      114,
+      140,
+      369
+    ]
+  },
+  "term_reasons_handed": {
+    "time_out": 20
+  },
+  "term_reasons_not_handed": {},
+  "handoff_checks": {
+    "n_events": 20,
+    "all_go_sig_plus1": true,
+    "all_rise_u_zero": true,
+    "all_phase_sit": true,
+    "all_sit_achieved": true,
+    "all_rise_frames_zero": true,
+    "all_sit_ok_at_handoff": true,
+    "max_last_action_diff": 0.0
+  },
+  "handoff_snaps": [
+    {
+      "envs": [
+        0,
+        3,
+        6,
+        11,
+        12,
+        15,
+        17,
+        19
+      ],
+      "t": 16.8,
+      "phase": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "sit_achieved": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "go": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "rise_frames": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "sit_frames": [
+        750,
+        750,
+        750,
+        750,
+        750,
+        750,
+        750,
+        750
+      ],
+      "phase_time": [
+        15.0,
+        15.0,
+        15.0,
+        15.0,
+        15.0,
+        15.0,
+        15.0,
+        15.0
+      ],
+      "time_frames": [
+        840,
+        840,
+        840,
+        840,
+        840,
+        840,
+        840,
+        840
+      ],
+      "sit_ok": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "go_sig_obs": [
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rise_u_obs": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "last_action_maxdiff": 0.0
+    },
+    {
+      "envs": [
+        8,
+        18
+      ],
+      "t": 16.84,
+      "phase": [
+        2,
+        2
+      ],
+      "sit_achieved": [
+        true,
+        true
+      ],
+      "go": [
+        true,
+        true
+      ],
+      "rise_frames": [
+        0,
+        0
+      ],
+      "sit_frames": [
+        750,
+        750
+      ],
+      "phase_time": [
+        15.04,
+        15.04
+      ],
+      "time_frames": [
+        842,
+        842
+      ],
+      "sit_ok": [
+        true,
+        true
+      ],
+      "go_sig_obs": [
+        1.0,
+        1.0
+      ],
+      "rise_u_obs": [
+        0.0,
+        0.0
+      ],
+      "last_action_maxdiff": 0.0
+    },
+    {
+      "envs": [
+        4
+      ],
+      "t": 16.86,
+      "phase": [
+        2
+      ],
+      "sit_achieved": [
+        true
+      ],
+      "go": [
+        true
+      ],
+      "rise_frames": [
+        0
+      ],
+      "sit_frames": [
+        750
+      ],
+      "phase_time": [
+        15.06
+      ],
+      "time_frames": [
+        843
+      ],
+      "sit_ok": [
+        true
+      ],
+      "go_sig_obs": [
+        1.0
+      ],
+      "rise_u_obs": [
+        0.0
+      ],
+      "last_action_maxdiff": 0.0
+    },
+    {
+      "envs": [
+        7
+      ],
+      "t": 16.88,
+      "phase": [
+        2
+      ],
+      "sit_achieved": [
+        true
+      ],
+      "go": [
+        true
+      ],
+      "rise_frames": [
+        0
+      ],
+      "sit_frames": [
+        750
+      ],
+      "phase_time": [
+        15.08
+      ],
+      "time_frames": [
+        844
+      ],
+      "sit_ok": [
+        true
+      ],
+      "go_sig_obs": [
+        1.0
+      ],
+      "rise_u_obs": [
+        0.0
+      ],
+      "last_action_maxdiff": 0.0
+    },
+    {
+      "envs": [
+        2,
+        5,
+        10
+      ],
+      "t": 16.9,
+      "phase": [
+        2,
+        2,
+        2
+      ],
+      "sit_achieved": [
+        true,
+        true,
+        true
+      ],
+      "go": [
+        true,
+        true,
+        true
+      ],
+      "rise_frames": [
+        0,
+        0,
+        0
+      ],
+      "sit_frames": [
+        750,
+        750,
+        750
+      ],
+      "phase_time": [
+        15.1,
+        15.1,
+        15.1
+      ],
+      "time_frames": [
+        845,
+        845,
+        845
+      ],
+      "sit_ok": [
+        true,
+        true,
+        true
+      ],
+      "go_sig_obs": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rise_u_obs": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "last_action_maxdiff": 0.0
+    }
+  ],
+  "per_episode": [
+    {
+      "env": 0,
+      "reached_handoff": true,
+      "handoff_t": 16.8,
+      "handoff_sit_ok": true,
+      "success_s": 21.6,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true,
+      "post_go_max_stand_ok_frames": 107,
+      "final_stand_ok": true,
+      "final_seat_contact": false,
+      "final_left_seat": true,
+      "final_stand_frames": 107,
+      "final_phase": 4,
+      "final_pelvis_z": 0.4168,
+      "final_t": 30.0
+    },
+    {
+      "env": 1,
+      "reached_handoff": true,
+      "handoff_t": 19.84,
+      "handoff_sit_ok": true,
+      "success_s": 26.78,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true,
+      "post_go_max_stand_ok_frames": 88,
+      "final_stand_ok": true,
+      "final_seat_contact": false,
+      "final_left_seat": true,
+      "final_stand_frames": 22,
+      "final_phase": 4,
+      "final_pelvis_z": 0.4052,
+      "final_t": 30.0
+    },
+    {
+      "env": 2,
+      "reached_handoff": true,
+      "handoff_t": 16.9,
+      "handoff_sit_ok": true,
+      "success_s": 21.44,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true,
+      "post_go_max_stand_ok_frames": 110,
+      "final_stand_ok": true,
+      "final_seat_contact": false,
+      "final_left_seat": true,
+      "final_stand_frames": 24,
+      "final_phase": 4,
+      "final_pelvis_z": 0.4094,
+      "final_t": 30.0
+    },
+    {
+      "env": 3,
+      "reached_handoff": true,
+      "handoff_t": 16.8,
+      "handoff_sit_ok": true,
+      "success_s": 21.18,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true,
+      "post_go_max_stand_ok_frames": 102,
+      "final_stand_ok": true,
+      "final_seat_contact": false,
+      "final_left_seat": true,
+      "final_stand_frames": 9,
+      "final_phase": 4,
+      "final_pelvis_z": 0.4081,
+      "final_t": 30.0
+    },
+    {
+      "env": 4,
+      "reached_handoff": true,
+      "handoff_t": 16.86,
+      "handoff_sit_ok": true,
+      "success_s": 22.08,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true,
+      "post_go_max_stand_ok_frames": 88,
+      "final_stand_ok": true,
+      "final_seat_contact": false,
+      "final_left_seat": true,
+      "final_stand_frames": 4,
+      "final_phase": 4,
+      "final_pelvis_z": 0.4085,
+      "final_t": 30.0
+    },
+    {
+      "env": 5,
+      "reached_handoff": true,
+      "handoff_t": 16.9,
+      "handoff_sit_ok": true,
+      "success_s": 23.32,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true,
+      "post_go_max_stand_ok_frames": 140,
+      "final_stand_ok": true,
+      "final_seat_contact": false,
+      "final_left_seat": true,
+      "final_stand_frames": 140,
+      "final_phase": 4,
+      "final_pelvis_z": 0.4156,
+      "final_t": 30.0
+    },
+    {
+      "env": 6,
+      "reached_handoff": true,
+      "handoff_t": 16.8,
+      "handoff_sit_ok": true,
+      "success_s": 24.84,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true,
+      "post_go_max_stand_ok_frames": 73,
+      "final_stand_ok": true,
+      "final_seat_contact": false,
+      "final_left_seat": true,
+      "final_stand_frames": 73,
+      "final_phase": 4,
+      "final_pelvis_z": 0.4161,
+      "final_t": 30.0
+    },
+    {
+      "env": 7,
+      "reached_handoff": true,
+      "handoff_t": 16.88,
+      "handoff_sit_ok": true,
+      "success_s": 21.4,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true,
+      "post_go_max_stand_ok_frames": 114,
+      "final_stand_ok": true,
+      "final_seat_contact": false,
+      "final_left_seat": true,
+      "final_stand_frames": 114,
+      "final_phase": 4,
+      "final_pelvis_z": 0.4166,
+      "final_t": 30.0
+    },
+    {
+      "env": 8,
+      "reached_handoff": true,
+      "handoff_t": 16.84,
+      "handoff_sit_ok": true,
+      "success_s": 22.16,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true,
+      "post_go_max_stand_ok_frames": 95,
+      "final_stand_ok": true,
+      "final_seat_contact": false,
+      "final_left_seat": true,
+      "final_stand_frames": 34,
+      "final_phase": 4,
+      "final_pelvis_z": 0.4135,
+      "final_t": 30.0
+    },
+    {
+      "env": 9,
+      "reached_handoff": true,
+      "handoff_t": 23.92,
+      "handoff_sit_ok": true,
+      "success_s": 28.48,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true,
+      "post_go_max_stand_ok_frames": 56,
+      "final_stand_ok": true,
+      "final_seat_contact": false,
+      "final_left_seat": true,
+      "final_stand_frames": 12,
+      "final_phase": 4,
+      "final_pelvis_z": 0.4009,
+      "final_t": 30.0
+    },
+    {
+      "env": 10,
+      "reached_handoff": true,
+      "handoff_t": 16.9,
+      "handoff_sit_ok": true,
+      "success_s": 21.7,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true,
+      "post_go_max_stand_ok_frames": 110,
+      "final_stand_ok": true,
+      "final_seat_contact": false,
+      "final_left_seat": true,
+      "final_stand_frames": 110,
+      "final_phase": 4,
+      "final_pelvis_z": 0.4183,
+      "final_t": 30.0
+    },
+    {
+      "env": 11,
+      "reached_handoff": true,
+      "handoff_t": 16.8,
+      "handoff_sit_ok": true,
+      "success_s": 24.78,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true,
+      "post_go_max_stand_ok_frames": 101,
+      "final_stand_ok": true,
+      "final_seat_contact": false,
+      "final_left_seat": true,
+      "final_stand_frames": 21,
+      "final_phase": 4,
+      "final_pelvis_z": 0.4102,
+      "final_t": 30.0
+    },
+    {
+      "env": 12,
+      "reached_handoff": true,
+      "handoff_t": 16.8,
+      "handoff_sit_ok": true,
+      "success_s": 25.0,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true,
+      "post_go_max_stand_ok_frames": 92,
+      "final_stand_ok": true,
+      "final_seat_contact": false,
+      "final_left_seat": true,
+      "final_stand_frames": 29,
+      "final_phase": 4,
+      "final_pelvis_z": 0.4142,
+      "final_t": 30.0
+    },
+    {
+      "env": 13,
+      "reached_handoff": true,
+      "handoff_t": 22.86,
+      "handoff_sit_ok": true,
+      "success_s": 28.24,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true,
+      "post_go_max_stand_ok_frames": 54,
+      "final_stand_ok": true,
+      "final_seat_contact": false,
+      "final_left_seat": true,
+      "final_stand_frames": 23,
+      "final_phase": 4,
+      "final_pelvis_z": 0.408,
+      "final_t": 30.0
+    },
+    {
+      "env": 14,
+      "reached_handoff": true,
+      "handoff_t": 20.24,
+      "handoff_sit_ok": true,
+      "success_s": 27.68,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true,
+      "post_go_max_stand_ok_frames": 75,
+      "final_stand_ok": true,
+      "final_seat_contact": false,
+      "final_left_seat": true,
+      "final_stand_frames": 35,
+      "final_phase": 4,
+      "final_pelvis_z": 0.4147,
+      "final_t": 30.0
+    },
+    {
+      "env": 15,
+      "reached_handoff": true,
+      "handoff_t": 16.8,
+      "handoff_sit_ok": true,
+      "success_s": 24.94,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true,
+      "post_go_max_stand_ok_frames": 81,
+      "final_stand_ok": true,
+      "final_seat_contact": false,
+      "final_left_seat": true,
+      "final_stand_frames": 57,
+      "final_phase": 4,
+      "final_pelvis_z": 0.4158,
+      "final_t": 30.0
+    },
+    {
+      "env": 16,
+      "reached_handoff": true,
+      "handoff_t": 24.26,
+      "handoff_sit_ok": true,
+      "success_s": 28.16,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true,
+      "post_go_max_stand_ok_frames": 42,
+      "final_stand_ok": true,
+      "final_seat_contact": false,
+      "final_left_seat": true,
+      "final_stand_frames": 5,
+      "final_phase": 4,
+      "final_pelvis_z": 0.4061,
+      "final_t": 30.0
+    },
+    {
+      "env": 17,
+      "reached_handoff": true,
+      "handoff_t": 16.8,
+      "handoff_sit_ok": true,
+      "success_s": 21.12,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true,
+      "post_go_max_stand_ok_frames": 113,
+      "final_stand_ok": true,
+      "final_seat_contact": false,
+      "final_left_seat": true,
+      "final_stand_frames": 91,
+      "final_phase": 4,
+      "final_pelvis_z": 0.416,
+      "final_t": 30.0
+    },
+    {
+      "env": 18,
+      "reached_handoff": true,
+      "handoff_t": 16.84,
+      "handoff_sit_ok": true,
+      "success_s": 24.38,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true,
+      "post_go_max_stand_ok_frames": 79,
+      "final_stand_ok": true,
+      "final_seat_contact": false,
+      "final_left_seat": true,
+      "final_stand_frames": 40,
+      "final_phase": 4,
+      "final_pelvis_z": 0.4161,
+      "final_t": 30.0
+    },
+    {
+      "env": 19,
+      "reached_handoff": true,
+      "handoff_t": 16.8,
+      "handoff_sit_ok": true,
+      "success_s": 19.84,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true,
+      "post_go_max_stand_ok_frames": 369,
+      "final_stand_ok": true,
+      "final_seat_contact": false,
+      "final_left_seat": true,
+      "final_stand_frames": 369,
+      "final_phase": 4,
+      "final_pelvis_z": 0.4144,
+      "final_t": 30.0
+    }
+  ]
+}

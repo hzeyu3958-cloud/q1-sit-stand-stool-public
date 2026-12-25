@@ -1,0 +1,592 @@
+{
+  "seed": 123,
+  "episodes": 20,
+  "seq_s": 15.0,
+  "episode_length_s": 30.0,
+  "go_col_before": [
+    -1.0,
+    -1.0
+  ],
+  "riseu_col_before": [
+    0.0,
+    0.0
+  ],
+  "handoff_count": 20,
+  "arrival_rate": 1.0,
+  "rise_pass_handed": 20,
+  "rise_rate_of_handed": 1.0,
+  "rise_rate_of_all": 1.0,
+  "handoff_t": {
+    "min": 16.82,
+    "median": 16.82,
+    "max": 16.92
+  },
+  "term_reasons_handed": {
+    "time_out": 20
+  },
+  "term_reasons_not_handed": {},
+  "handoff_checks": {
+    "n_events": 20,
+    "all_go_sig_plus1": true,
+    "all_rise_u_zero": true,
+    "all_phase_sit": true,
+    "all_sit_achieved": true,
+    "all_rise_frames_zero": true,
+    "all_sit_ok_at_handoff": true,
+    "max_last_action_diff": 0.0
+  },
+  "handoff_snaps": [
+    {
+      "envs": [
+        4,
+        5,
+        6,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        15,
+        17,
+        18,
+        19
+      ],
+      "t": 16.82,
+      "phase": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "sit_achieved": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "go": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "rise_frames": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "sit_frames": [
+        750,
+        750,
+        750,
+        750,
+        750,
+        750,
+        750,
+        750,
+        750,
+        750,
+        750,
+        750,
+        750
+      ],
+      "phase_time": [
+        15.02,
+        15.02,
+        15.02,
+        15.02,
+        15.02,
+        15.02,
+        15.02,
+        15.02,
+        15.02,
+        15.02,
+        15.02,
+        15.02,
+        15.02
+      ],
+      "time_frames": [
+        841,
+        841,
+        841,
+        841,
+        841,
+        841,
+        841,
+        841,
+        841,
+        841,
+        841,
+        841,
+        841
+      ],
+      "sit_ok": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "go_sig_obs": [
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rise_u_obs": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "last_action_maxdiff": 0.0
+    },
+    {
+      "envs": [
+        0,
+        1,
+        3,
+        7
+      ],
+      "t": 16.84,
+      "phase": [
+        2,
+        2,
+        2,
+        2
+      ],
+      "sit_achieved": [
+        true,
+        true,
+        true,
+        true
+      ],
+      "go": [
+        true,
+        true,
+        true,
+        true
+      ],
+      "rise_frames": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "sit_frames": [
+        750,
+        750,
+        750,
+        750
+      ],
+      "phase_time": [
+        15.04,
+        15.04,
+        15.04,
+        15.04
+      ],
+      "time_frames": [
+        842,
+        842,
+        842,
+        842
+      ],
+      "sit_ok": [
+        true,
+        true,
+        true,
+        true
+      ],
+      "go_sig_obs": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rise_u_obs": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "last_action_maxdiff": 0.0
+    },
+    {
+      "envs": [
+        16
+      ],
+      "t": 16.88,
+      "phase": [
+        2
+      ],
+      "sit_achieved": [
+        true
+      ],
+      "go": [
+        true
+      ],
+      "rise_frames": [
+        0
+      ],
+      "sit_frames": [
+        750
+      ],
+      "phase_time": [
+        15.08
+      ],
+      "time_frames": [
+        844
+      ],
+      "sit_ok": [
+        true
+      ],
+      "go_sig_obs": [
+        1.0
+      ],
+      "rise_u_obs": [
+        0.0
+      ],
+      "last_action_maxdiff": 0.0
+    },
+    {
+      "envs": [
+        14
+      ],
+      "t": 16.9,
+      "phase": [
+        2
+      ],
+      "sit_achieved": [
+        true
+      ],
+      "go": [
+        true
+      ],
+      "rise_frames": [
+        0
+      ],
+      "sit_frames": [
+        750
+      ],
+      "phase_time": [
+        15.1
+      ],
+      "time_frames": [
+        845
+      ],
+      "sit_ok": [
+        true
+      ],
+      "go_sig_obs": [
+        1.0
+      ],
+      "rise_u_obs": [
+        0.0
+      ],
+      "last_action_maxdiff": 0.0
+    },
+    {
+      "envs": [
+        2
+      ],
+      "t": 16.92,
+      "phase": [
+        2
+      ],
+      "sit_achieved": [
+        true
+      ],
+      "go": [
+        true
+      ],
+      "rise_frames": [
+        0
+      ],
+      "sit_frames": [
+        750
+      ],
+      "phase_time": [
+        15.12
+      ],
+      "time_frames": [
+        846
+      ],
+      "sit_ok": [
+        true
+      ],
+      "go_sig_obs": [
+        1.0
+      ],
+      "rise_u_obs": [
+        0.0
+      ],
+      "last_action_maxdiff": 0.0
+    }
+  ],
+  "per_episode": [
+    {
+      "env": 0,
+      "reached_handoff": true,
+      "handoff_t": 16.84,
+      "handoff_sit_ok": true,
+      "success_s": 22.96,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true
+    },
+    {
+      "env": 1,
+      "reached_handoff": true,
+      "handoff_t": 16.84,
+      "handoff_sit_ok": true,
+      "success_s": 23.84,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true
+    },
+    {
+      "env": 2,
+      "reached_handoff": true,
+      "handoff_t": 16.92,
+      "handoff_sit_ok": true,
+      "success_s": 22.12,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true
+    },
+    {
+      "env": 3,
+      "reached_handoff": true,
+      "handoff_t": 16.84,
+      "handoff_sit_ok": true,
+      "success_s": 23.86,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true
+    },
+    {
+      "env": 4,
+      "reached_handoff": true,
+      "handoff_t": 16.82,
+      "handoff_sit_ok": true,
+      "success_s": 24.16,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true
+    },
+    {
+      "env": 5,
+      "reached_handoff": true,
+      "handoff_t": 16.82,
+      "handoff_sit_ok": true,
+      "success_s": 23.92,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true
+    },
+    {
+      "env": 6,
+      "reached_handoff": true,
+      "handoff_t": 16.82,
+      "handoff_sit_ok": true,
+      "success_s": 27.26,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true
+    },
+    {
+      "env": 7,
+      "reached_handoff": true,
+      "handoff_t": 16.84,
+      "handoff_sit_ok": true,
+      "success_s": 21.06,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true
+    },
+    {
+      "env": 8,
+      "reached_handoff": true,
+      "handoff_t": 16.82,
+      "handoff_sit_ok": true,
+      "success_s": 24.46,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true
+    },
+    {
+      "env": 9,
+      "reached_handoff": true,
+      "handoff_t": 16.82,
+      "handoff_sit_ok": true,
+      "success_s": 23.86,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true
+    },
+    {
+      "env": 10,
+      "reached_handoff": true,
+      "handoff_t": 16.82,
+      "handoff_sit_ok": true,
+      "success_s": 23.34,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true
+    },
+    {
+      "env": 11,
+      "reached_handoff": true,
+      "handoff_t": 16.82,
+      "handoff_sit_ok": true,
+      "success_s": 23.72,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true
+    },
+    {
+      "env": 12,
+      "reached_handoff": true,
+      "handoff_t": 16.82,
+      "handoff_sit_ok": true,
+      "success_s": 25.0,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true
+    },
+    {
+      "env": 13,
+      "reached_handoff": true,
+      "handoff_t": 16.82,
+      "handoff_sit_ok": true,
+      "success_s": 22.58,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true
+    },
+    {
+      "env": 14,
+      "reached_handoff": true,
+      "handoff_t": 16.9,
+      "handoff_sit_ok": true,
+      "success_s": 24.68,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true
+    },
+    {
+      "env": 15,
+      "reached_handoff": true,
+      "handoff_t": 16.82,
+      "handoff_sit_ok": true,
+      "success_s": 26.2,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true
+    },
+    {
+      "env": 16,
+      "reached_handoff": true,
+      "handoff_t": 16.88,
+      "handoff_sit_ok": true,
+      "success_s": 24.16,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true
+    },
+    {
+      "env": 17,
+      "reached_handoff": true,
+      "handoff_t": 16.82,
+      "handoff_sit_ok": true,
+      "success_s": 23.1,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true
+    },
+    {
+      "env": 18,
+      "reached_handoff": true,
+      "handoff_t": 16.82,
+      "handoff_sit_ok": true,
+      "success_s": 23.08,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true
+    },
+    {
+      "env": 19,
+      "reached_handoff": true,
+      "handoff_t": 16.82,
+      "handoff_sit_ok": true,
+      "success_s": 23.52,
+      "term_reason": "time_out",
+      "term_time_s": 30.0,
+      "RISE_PASS": true
+    }
+  ]
+}

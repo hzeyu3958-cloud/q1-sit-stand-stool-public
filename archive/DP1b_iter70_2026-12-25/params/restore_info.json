@@ -1,0 +1,33 @@
+{
+  "resume_path": "/root/q1-training/q1-sit-stand-stool/logs/rsl_rl/q1_sit_stand_stool/2026-12-23_10-25-17_s1a_rise12/model_1245_go.pt",
+  "checkpoint_sha256": "c193455048e08ba8bee3f9327e081a23fabebaff7180de3dca523420d57d8bb8",
+  "checkpoint_iter": 1245,
+  "runner_current_learning_iteration_after_load": 1245,
+  "checkpoint_keys": [
+    "actor_state_dict",
+    "critic_state_dict",
+    "infos",
+    "iter",
+    "optimizer_state_dict"
+  ],
+  "has_optimizer_state": true,
+  "optimizer_state_entries": 17,
+  "optimizer_param_groups": 1,
+  "actor_state_dict_keys": 13,
+  "actor_obs_normalizer_restored": true,
+  "actor_obs_normalizer_count": 86777856.0,
+  "actor_obs_normalizer_mean_norm": 3.16433,
+  "actor_obs_normalizer_std_minmax": [
+    0.00357,
+    2.33866
+  ],
+  "critic_state_dict_keys": 12,
+  "critic_obs_normalizer_restored": true,
+  "critic_obs_normalizer_count": 92307456.0,
+  "critic_obs_normalizer_mean_norm": 3.21524,
+  "critic_obs_normalizer_std_minmax": [
+    0.00368,
+    2.35398
+  ],
+  "live_state_probe_error": "AttributeError(\"'PPO' object has no attribute 'policy'\")"
+}
